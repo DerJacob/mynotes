@@ -1,13 +1,13 @@
 // =====================================================================
-// Burgen & Wege – Oberfläche: Übersicht, Spiel (mit Zoom/Verschieben), Regel- und Stapel-Editor.
+// Burgen & Wege – Oberfläche: Übersicht, Spiel (mit Zoom/Verschieben), Regel-, Erweiterungs- und Stapel-Editor.
 // Regeln und Bots: burg-engine.js · Zeichnen: burg-draw.js · Töne: insel-audio.js
 //
 // Spielstand (verschlüsselt im Drive über ctx.save):
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke inkl. Stapel), last (Einstellungen) }
 // =====================================================================
-import * as E from "./burg-engine.js?v=1";
-import { drawBoard, drawTileArt, tileImage, toScreen, toWorld, fitCam, meeple as drawMeeple } from "./burg-draw.js?v=1";
-import { createAudio } from "./insel-audio.js?v=2";
+import * as E from "./burg-engine.js?v=2";
+import { drawBoard, tileImage, toScreen, toWorld, fitCam, meeple as drawMeeple, magicFigure } from "./burg-draw.js?v=2";
+import { createAudio } from "./insel-audio.js?v=3";
 
 const BOT_NAMES = ["Anna", "Bruno", "Clara", "Doris", "Emil", "Frieda", "Gustav"];
 const SPEED = { fast: 220, normal: 650, slow: 1200 };
@@ -15,6 +15,8 @@ const SPEED_NAME = { fast: "Schnell", normal: "Normal", slow: "Gemütlich" };
 const clone = o => JSON.parse(JSON.stringify(o));
 const uid = () => Math.random().toString(36).slice(2, 10);
 const KIND_ICON = { city: "🏰", road: "🛤️", mon: "⛪", field: "🌾" };
+const SIDE_LETTER = ["N", "O", "S", "W"];
+const SET_NAME = { base: "Grundspiel", ...Object.fromEntries(E.EXPANSIONS.map(x => [x.id, x.name])) };
 
 function defaultCfg() {
   return {
@@ -66,6 +68,15 @@ export function mount(root, ctx) {
     g.drawImage(tileImage(id, px * dpr), 0, 0, px * dpr, px * dpr);
     return cv;
   }
+  /** kleine Figur als Bild (für Knöpfe und die Spielerliste) */
+  function figIcon(type, color, px = 22) {
+    const cv = h("canvas", { class: "bw-figcv", width: String(Math.round(px * dpr)), height: String(Math.round(px * dpr)) });
+    cv.style.width = cv.style.height = px + "px";
+    const g = cv.getContext("2d"); g.scale(dpr, dpr);
+    if (type === "mage" || type === "witch") magicFigure(g, px / 2, px * 0.58, px * 0.62, type);
+    else drawMeeple(g, px / 2, px * 0.48, px * (type === "big" ? 0.5 : 0.62), color, { type });
+    return cv;
+  }
 
   // -------------------------------------------------------------------
   // Regeln
@@ -80,11 +91,13 @@ export function mount(root, ctx) {
     const p = E.RULE_PRESETS.find(x => x.id === c.rulesId) || E.RULE_PRESETS[0];
     return E.normalizeRules(p.rules);
   }
+  const activeExt = R => E.EXPANSIONS.filter(x => R.ext[x.id]);
   function rulesSummary(R) {
     const D = E.normalizeRules({}), out = [];
     out.push(E.deckSize(R) + 1 + " Plättchen");
     out.push(R.meeples + " Gefolgsleute");
     out.push(R.farmers ? "mit Bauern" : "ohne Bauern");
+    for (const x of activeExt(R)) out.push(x.icon + " " + x.name);
     if (R.handSize > 1) out.push(R.handSize + " Plättchen auf der Hand");
     if (R.endScore) out.push("Ende bei " + R.endScore + " Punkten");
     if (R.smallCity) out.push("Zweier-Städte zählen halb");
@@ -93,7 +106,9 @@ export function mount(root, ctx) {
     if (R.monastery !== D.monastery) out.push("Kloster " + R.monastery);
     if (R.farmers && R.farmerCity !== D.farmerCity) out.push("Bauern " + R.farmerCity + " je Stadt");
     if (R.unplaceable === "back") out.push("unpassende Plättchen zurück in den Stapel");
-    if (R.startTile !== E.START_TILE) out.push("Start: " + E.TILES[R.startTile].name);
+    if (!R.ext.river && R.startTile !== E.START_TILE) out.push("Start: " + E.TILES[R.startTile].name);
+    if (R.ext.inns && (R.innTile !== D.innTile || R.cathTile !== D.cathTile || R.bigWeight !== D.bigWeight)) out.push("Wirtshaus " + R.innTile + ", Kathedrale " + R.cathTile + ", Großer zählt " + R.bigWeight);
+    if (R.ext.traders && (!R.builder || !R.pigs)) out.push((R.builder ? "" : "ohne Baumeister ") + (R.pigs ? "" : "ohne Schweine"));
     return out;
   }
 
@@ -105,7 +120,7 @@ export function mount(root, ctx) {
     const el = h("div", { class: "is-lobby" });
     el.appendChild(h("div", { class: "is-hero" },
       h("div", { class: "is-title" }, "🏰 Burgen & Wege"),
-      h("p", { class: "is-lead" }, "Plättchen legen, Städte, Straßen und Klöster bauen, Gefolgsleute einsetzen – nach den Regeln des Lege-Klassikers. Gegen Bots oder zu mehreren an einem Gerät, mit eigenen Regeln und eigenem Plättchen-Stapel."),
+      h("p", { class: "is-lead" }, "Plättchen legen, Städte, Straßen und Klöster bauen, Gefolgsleute einsetzen – nach den Regeln des Lege-Klassikers, auf Wunsch mit allen Erweiterungen der Big Box. Gegen Bots oder zu mehreren an einem Gerät, mit eigenen Regeln und eigenem Plättchen-Stapel."),
       h("div", { class: "is-stat" }, rec.played ? rec.wins + (rec.wins === 1 ? " Sieg" : " Siege") + " aus " + rec.played + (rec.played === 1 ? " Spiel" : " Spielen") : "Noch kein Spiel gespielt")));
     if (rec.saved) {
       const S = rec.saved;
@@ -151,11 +166,27 @@ export function mount(root, ctx) {
     drawSeats();
     // Regeln
     const rulesInfo = h("div", { class: "is-rules-info" });
+    const stripBox = h("div"), howBox = h("div");
     const drawRulesInfo = () => {
       rulesInfo.textContent = "";
       const p = E.RULE_PRESETS.find(x => x.id === c.rulesId);
       if (p) rulesInfo.appendChild(h("div", { class: "is-muted" }, p.desc));
       rulesInfo.appendChild(h("div", { class: "is-tags" }, rulesSummary(currentRules()).map(t => h("span", { class: "is-tag" }, t))));
+      drawStrip();
+      howBox.textContent = ""; howBox.appendChild(howTo(currentRules()));
+    };
+    const drawStrip = () => {
+      stripBox.textContent = "";
+      const R = currentRules(), eff = E.effectiveDeck(R);
+      const ids = Object.keys(eff).filter(id => eff[id] > 0);
+      let shown = ids;
+      if (ids.length > 40) {
+        const sets = [...new Set(ids.map(id => E.TILES[id].set))], per = Math.max(2, Math.floor(40 / sets.length));
+        shown = sets.flatMap(st => ids.filter(id => E.TILES[id].set === st).slice(0, st === "base" ? per + 4 : per));
+      }
+      put(stripBox, h("div", { class: "bw-strip" }, shown.map(id => h("div", { class: "bw-stripitem", title: E.TILES[id].name }, tileCanvas(id, 46), h("small", null, "×" + eff[id])))),
+        h("div", { class: "is-muted is-small" }, (shown.length < ids.length ? "Auszug: " + shown.length + " von " + ids.length + " Plättchenarten. " : "") +
+          "Startplättchen: " + E.TILES[E.startTileOf(R)].name + ". Stapel, Punkte und Erweiterungen stellst du unter „Anpassen“ ein."));
     };
     const rulesSel = h("select", { class: "is-input", onchange: e => { c.rulesId = e.target.value; persist(); drawRulesInfo(); } },
       h("optgroup", { label: "Vorlagen" }, E.RULE_PRESETS.map(p => h("option", { value: p.id, selected: c.rulesId === p.id }, p.name))),
@@ -164,9 +195,6 @@ export function mount(root, ctx) {
     drawRulesInfo();
     const speedSel = h("select", { class: "is-input", onchange: e => { c.speed = e.target.value; persist(); } },
       Object.entries(SPEED_NAME).map(([k, n]) => h("option", { value: k, selected: c.speed === k }, n)));
-    // Vorschau der Plättchen
-    const R = currentRules();
-    const strip = h("div", { class: "bw-strip" }, E.TILE_IDS.filter(id => R.deck[id] > 0).slice(0, 24).map(id => h("div", { class: "bw-stripitem", title: E.TILES[id].name }, tileCanvas(id, 46), h("small", null, "×" + R.deck[id]))));
     el.appendChild(h("div", { class: "is-cols" },
       card("Mitspieler", seatsEl,
         h("h3", { class: "is-card-h" }, "Regeln & Stapel"),
@@ -174,13 +202,27 @@ export function mount(root, ctx) {
         rulesInfo,
         h("div", { class: "is-row" }, h("label", { class: "is-inline" }, "Bot-Tempo ", speedSel)),
         btn("Spiel starten", () => startGame(), "btn is-start")),
-      card("Plättchen im Stapel", strip, h("div", { class: "is-muted is-small" }, "Startplättchen: " + E.TILES[R.startTile].name + ". Stapel und Punkte stellst du unter „Anpassen“ ein."))));
-    el.appendChild(howTo());
+      card("Plättchen im Stapel", stripBox)));
+    el.appendChild(howBox);
     wrap.appendChild(el);
   }
 
-  function howTo() {
+  function howTo(R) {
     const li = (...t) => h("li", null, ...t);
+    const X = R ? R.ext : {};
+    const ext = [
+      X.river && li(h("b", null, "🌊 Fluss: "), "Zuerst werden alle Flussplättchen gelegt – immer an das offene Flussende, nie zwei Kurven in dieselbe Richtung. Auf den Fluss selbst darf niemand."),
+      X.abbot && li(h("b", null, "🧑‍🌾 Abt: "), "Dein Abt darf auf ein Kloster oder einen Garten. Gärten werten wie Klöster. Setzt du keinen Gefolgsmann ein, kannst du den Abt zurückholen und bekommst sofort seine Punkte."),
+      X.inns && li(h("b", null, "🍺 Wirtshäuser & Kathedralen: "), "Straße mit Wirtshaus: fertig 2 je Plättchen, unfertig 0. Stadt mit Kathedrale: fertig 3 je Plättchen und Wappen, unfertig 0. Der große Gefolgsmann zählt doppelt."),
+      X.traders && li(h("b", null, "🍷 Händler & Baumeister: "), "Wer eine Stadt mit Waren fertig baut, bekommt die Waren – je Sorte bringt die Mehrheit am Ende 10 Punkte. Baumeister (zu eigenem Gefolgsmann): verlängerst du später sein Gebiet, machst du einen Doppelzug. Schwein (zu eigenem Bauern): 4 statt 3 je Stadt."),
+      X.flier && li(h("b", null, "🪂 Fluggeräte: "), "Setze einen Gefolgsmann ins Fluggerät: Würfel 1–3 entscheidet, wie weit er in Pfeilrichtung fliegt. Landen darf er in unfertigen Straßen, Städten und Klöstern – auch zu anderen dazu."),
+      X.messages && li(h("b", null, "📜 Depeschen: "), "Jeder hat zwei Wertungsfiguren. Landet eine im eigenen Zug auf 5, 10, 15 …, gibt es eine Depesche: ausführen oder 2 Punkte nehmen."),
+      X.ferries && li(h("b", null, "⛴️ Fähren: "), "Wer einen See legt, setzt eine Fähre zwischen zwei Stege. Wer eine Straße zu einer Fähre verlängert, darf diese versetzen."),
+      X.gold && li(h("b", null, "🪙 Goldminen: "), "Ein Barren auf das Goldplättchen, einer daneben. Wird ein Gebiet fertig, nimmt die Mehrheit alle Barren seiner Plättchen. Am Ende: 1–3 Barren je 1, 4–6 je 2, 7–9 je 3, ab 10 je 4 Punkte."),
+      X.mage && li(h("b", null, "🧙 Magier & Hexe: "), "Mit einem Zauberplättchen versetzt du Magier oder Hexe auf eine unfertige Straße oder Stadt. Magier: +1 je Plättchen, Hexe: Wertung halbiert."),
+      X.robbers && li(h("b", null, "🥷 Räuber: "), "Mit einem Räuberplättchen setzt du deinen Räuber zu einem Mitspieler – bei dessen nächster Wertung bekommst du die Hälfte (aufgerundet). Steht er am Ende noch, gibt es " + R.robberEnd + " Punkte."),
+      X.crop && li(h("b", null, "🌀 Kornkreise: "), "Wer ihn legt, entscheidet: alle setzen einen passenden Gefolgsmann dazu – oder alle müssen einen zurücknehmen.")
+    ].filter(Boolean);
     return h("details", { class: "is-card is-howto" },
       h("summary", null, "So wird gespielt (Kurzregeln)"),
       h("ul", null,
@@ -189,8 +231,9 @@ export function mount(root, ctx) {
         li(h("b", null, "Wertung: "), "Fertige Straße: 1 Punkt je Plättchen. Fertige Stadt: 2 je Plättchen + 2 je Wappen. Kloster mit allen 8 Nachbarn: 9 Punkte. Danach kommen die Gefolgsleute zurück."),
         li(h("b", null, "Mehrheit: "), "Stehen mehrere Gefolgsleute in einem Gebiet, punktet nur, wer die meisten hat – bei Gleichstand alle."),
         li(h("b", null, "Spielende: "), "Wenn alle Plättchen liegen. Unfertige Städte, Straßen und Klöster bringen 1 Punkt je Plättchen (Wappen 1). Bauern bekommen 3 Punkte für jede fertige Stadt an ihrer Wiese."),
-        li(h("b", null, "Bedienung: "), "Mausrad = zoomen, ziehen = verschieben, Rechtsklick oder R = drehen, Enter = bestätigen. Auf dem Handy mit zwei Fingern zoomen.")),
-      h("div", { class: "is-muted is-small" }, "Fan-Nachbau für den privaten Gebrauch, angelehnt an „Carcassonne“ von Klaus-Jürgen Wrede."));
+        ext,
+        li(h("b", null, "Bedienung: "), "Mausrad = zoomen, ziehen = verschieben, Rechtsklick oder R = drehen, Enter = bestätigen, Strg+Z = zurücknehmen. Auf dem Handy mit zwei Fingern zoomen.")),
+      h("div", { class: "is-muted is-small" }, "Fan-Nachbau für den privaten Gebrauch, angelehnt an „Carcassonne“ von Klaus-Jürgen Wrede und die Erweiterungen der Big Box."));
   }
 
   function startGame() {
@@ -205,7 +248,7 @@ export function mount(root, ctx) {
   }
 
   // ===================================================================
-  // Regel- und Stapel-Editor
+  // Regel-, Erweiterungs- und Stapel-Editor
   // ===================================================================
   function rulesEditor() {
     const c = rec.last;
@@ -220,37 +263,86 @@ export function mount(root, ctx) {
     const sel = (label, get, set, opts, hint) => h("label", { class: "is-field" }, h("span", null, label, hint ? h("small", null, hint) : null),
       h("select", { class: "is-input", onchange: e => set(e.target.value) }, opts.map(([v, t]) => h("option", { value: v, selected: get() === v }, t))));
     const sec = (title, ...kids) => h("section", { class: "is-card is-rsec" }, h("h3", { class: "is-card-h" }, title), h("div", { class: "is-fields" }, ...kids));
+    // Erweiterungen
+    const extEl = h("div", { class: "bw-exts" });
+    const extParams = {
+      abbot: () => [num("Fertiger Garten", () => draft.garden, v => draft.garden = v, 0, 30, "Punkte")],
+      inns: () => [num("Wirtshaus: je Plättchen", () => draft.innTile, v => draft.innTile = v, 0, 10, "fertige Straße"),
+        num("Kathedrale: je Plättchen", () => draft.cathTile, v => draft.cathTile = v, 0, 10, "fertige Stadt"),
+        num("Kathedrale: je Wappen", () => draft.cathPennant, v => draft.cathPennant = v, 0, 10),
+        num("Großer Gefolgsmann zählt", () => draft.bigWeight, v => draft.bigWeight = v, 1, 5, "für die Mehrheit"),
+        num("Große Gefolgsleute je Spieler", () => draft.bigCount, v => draft.bigCount = v, 0, 5)],
+      traders: () => [num("Mehrheit je Ware", () => draft.goodsPts, v => draft.goodsPts = v, 0, 30, "Punkte am Ende"),
+        chk("Baumeister", () => draft.builder, v => draft.builder = v, "Doppelzug"), chk("Schweine", () => draft.pigs, v => draft.pigs = v),
+        num("Schwein: Bonus je Stadt", () => draft.pigBonus, v => draft.pigBonus = v, 0, 10)],
+      flier: () => [num("Würfel bis", () => draft.flyMax, v => draft.flyMax = v, 1, 6, "Flugweite 1 …")],
+      messages: () => [num("Statt Depesche", () => draft.msgPts, v => draft.msgPts = v, 0, 10, "Punkte")],
+      gold: () => [num("Barren je Stufe", () => draft.goldStep, v => draft.goldStep = v, 1, 10, "alle so viele Barren +1 Punkt je Barren")],
+      mage: () => [num("Magier: + je Plättchen", () => draft.mageBonus, v => draft.mageBonus = v, 0, 10)],
+      robbers: () => [num("Räuber am Ende", () => draft.robberEnd, v => draft.robberEnd = v, 0, 10, "Punkte")]
+    };
+    const drawExt = () => {
+      extEl.textContent = "";
+      for (const x of E.EXPANSIONS) {
+        const on = draft.ext[x.id], n = E.SET_TILES[x.id].reduce((s, id) => s + (draft.deck[id] || 0), 0);
+        const params = on && extParams[x.id] ? h("div", { class: "is-fields bw-extparams" }, extParams[x.id]()) : null;
+        extEl.appendChild(h("div", { class: "bw-ext" + (on ? " on" : "") },
+          h("label", { class: "bw-exthead" },
+            h("input", { type: "checkbox", checked: on, onchange: e => { draft.ext[x.id] = e.target.checked; drawExt(); drawDeck(); } }),
+            h("span", { class: "bw-exticon" }, x.icon),
+            h("span", { class: "bw-extname" }, h("b", null, x.name), h("small", null, x.desc + (E.SET_TILES[x.id].length ? " · " + n + " Plättchen" : "")))),
+          params));
+      }
+    };
     // Stapel
     const total = h("b");
-    const drawTotal = () => { total.textContent = String(E.TILE_IDS.reduce((s, id) => s + (draft.deck[id] || 0), 0) + 1); };
-    const deckGrid = h("div", { class: "bw-deckgrid" });
+    const drawTotal = () => { total.textContent = String(E.deckSize(E.normalizeRules(draft)) + 1); };
+    const deckGrid = h("div", { class: "bw-deckwrap" });
     const drawDeck = () => {
       deckGrid.textContent = "";
-      for (const id of E.TILE_IDS) {
-        const n = h("b", null, String(draft.deck[id]));
-        const set = v => { draft.deck[id] = Math.max(0, Math.min(40, v)); n.textContent = String(draft.deck[id]); drawTotal(); };
-        deckGrid.appendChild(h("div", { class: "bw-deckitem" + (draft.startTile === id ? " start" : ""), title: E.TILES[id].name },
-          tileCanvas(id, 64),
-          h("div", { class: "bw-deckname" }, E.TILES[id].name),
-          h("div", { class: "is-step" },
-            h("button", { type: "button", class: "is-sb", onclick: () => set(draft.deck[id] - 1) }, "−"), n,
-            h("button", { type: "button", class: "is-sb", onclick: () => set(draft.deck[id] + 1) }, "+")),
-          h("button", { type: "button", class: "bw-startbtn", title: "Als Startplättchen", onclick: () => { draft.startTile = id; drawDeck(); } }, draft.startTile === id ? "★ Start" : "☆ Start")));
+      for (const set of ["base", ...E.EXP_IDS]) {
+        const ids = E.SET_TILES[set].filter(id => id !== E.RIVER_START);
+        if (!ids.length || (set !== "base" && !draft.ext[set])) continue;
+        const grid = h("div", { class: "bw-deckgrid" });
+        for (const id of ids) {
+          const T = E.TILES[id];
+          const n = h("b", null, String(draft.deck[id]));
+          const set1 = v => { draft.deck[id] = Math.max(0, Math.min(40, v)); n.textContent = String(draft.deck[id]); drawTotal(); };
+          const isStart = !draft.ext.river && draft.startTile === id;
+          grid.appendChild(h("div", { class: "bw-deckitem" + (isStart ? " start" : ""), title: T.name },
+            tileCanvas(id, 64),
+            h("div", { class: "bw-deckname" }, T.name, T.rep ? h("small", null, " · ersetzt „" + E.TILES[T.rep].name + "“") : null),
+            h("div", { class: "is-step" },
+              h("button", { type: "button", class: "is-sb", onclick: () => set1(draft.deck[id] - 1) }, "−"), n,
+              h("button", { type: "button", class: "is-sb", onclick: () => set1(draft.deck[id] + 1) }, "+")),
+            set === "base" && !draft.ext.river ? h("button", { type: "button", class: "bw-startbtn", title: "Als Startplättchen", onclick: () => { draft.startTile = id; drawDeck(); } }, isStart ? "★ Start" : "☆ Start") : null));
+        }
+        deckGrid.appendChild(h("div", { class: "bw-dgroup" },
+          h("div", { class: "bw-dgh" }, set === "base" ? "Grundspiel" : (E.EXPANSIONS.find(x => x.id === set).icon + " " + SET_NAME[set]),
+            set === "river" ? h("small", null, " · Die Quelle ist das Startplättchen, der See kommt zuletzt.") : set === "abbot" ? h("small", null, " · Gartenplättchen ersetzen Plättchen des Grundspiels.") : null),
+          grid));
       }
       drawTotal();
     };
-    drawDeck();
+    drawExt(); drawDeck();
+    const forDeck = fn => { for (const id of E.TILE_IDS) if (id !== E.RIVER_START && (E.TILES[id].set === "base" || draft.ext[E.TILES[id].set])) fn(id); drawDeck(); };
     const deckBtns = h("div", { class: "is-row is-wrap" },
-      btn("Original", () => { draft.deck = clone(E.DEFAULT_RULES.deck); draft.startTile = E.START_TILE; drawDeck(); }, "btn subtle sm"),
-      btn("Halb", () => { for (const id of E.TILE_IDS) draft.deck[id] = Math.round(draft.deck[id] / 2); drawDeck(); }, "btn subtle sm"),
-      btn("Doppelt", () => { for (const id of E.TILE_IDS) draft.deck[id] = Math.min(40, draft.deck[id] * 2); drawDeck(); }, "btn subtle sm"),
-      btn("Viele Städte", () => { for (const id of E.TILE_IDS) { const T = E.TILES[id]; draft.deck[id] = T.city ? T.n * 2 : Math.ceil(T.n / 2); } drawDeck(); }, "btn subtle sm"),
+      btn("Original", () => { forDeck(id => { draft.deck[id] = E.DEFAULT_RULES.deck[id]; }); draft.startTile = E.START_TILE; drawDeck(); }, "btn subtle sm"),
+      btn("Halb", () => forDeck(id => { draft.deck[id] = Math.round(draft.deck[id] / 2); }), "btn subtle sm"),
+      btn("Doppelt", () => forDeck(id => { draft.deck[id] = Math.min(40, draft.deck[id] * 2); }), "btn subtle sm"),
+      btn("Viele Städte", () => forDeck(id => { const T = E.TILES[id]; draft.deck[id] = T.city ? T.n * 2 : Math.ceil(T.n / 2); }), "btn subtle sm"),
       btn("Viele Klöster", () => { draft.deck.A = 6; draft.deck.B = 10; drawDeck(); }, "btn subtle sm"),
-      btn("Alles auf 0", () => { for (const id of E.TILE_IDS) draft.deck[id] = 0; drawDeck(); }, "btn subtle sm"));
+      btn("Alles auf 0", () => forDeck(id => { draft.deck[id] = 0; }), "btn subtle sm"));
+    const extBtns = h("div", { class: "is-row is-wrap" },
+      btn("Alle an (Big Box)", () => { for (const id of E.EXP_IDS) draft.ext[id] = true; drawExt(); drawDeck(); }, "btn subtle sm"),
+      btn("Alle aus", () => { for (const id of E.EXP_IDS) draft.ext[id] = false; drawExt(); drawDeck(); }, "btn subtle sm"));
 
     const el = h("div", { class: "is-redit" },
-      h("div", { class: "is-head" }, btn("← Zurück", () => show(lobby)), h("div", { class: "is-title sm" }, "Regeln & Stapel anpassen")),
+      h("div", { class: "is-head" }, btn("← Zurück", () => show(lobby)), h("div", { class: "is-title sm" }, "Regeln, Erweiterungen & Stapel")),
       h("div", { class: "is-rgrid" },
+        h("section", { class: "is-card is-rsec wide" },
+          h("div", { class: "is-row is-between is-wrap" }, h("h3", { class: "is-card-h" }, "Erweiterungen der Big Box"), extBtns),
+          extEl),
         sec("Ablauf",
           num("Gefolgsleute je Spieler", () => draft.meeples, v => draft.meeples = v, 1, 20),
           num("Plättchen auf der Hand", () => draft.handSize, v => draft.handSize = v, 1, 5, "1 = Original; mehr = du wählst aus"),
@@ -293,11 +385,13 @@ export function mount(root, ctx) {
   function gameScreen() {
     const cfg = rec.last;
     let cam = null, camTarget = null, raf = 0, dirty = true, botTimer = null, toastTimer = null;
-    let sel = 0, rotSel = 0, tent = null, hoverCell = null, meepleSel = undefined, hoverSpot = null;
-    let modalKey = null, userModal = null, undo = [], countedOver = G.phase === "over";
-    let seenLog = G.log.length;
-    const anim = { now: 0, tiles: {}, meeples: {}, leaving: [], floats: [], glow: [], until: 0 };
+    let sel = 0, rotSel = 0, tent = null, hoverCell = null, hoverSpot = null;
+    let figType = null, pick = null, magicFig = "mage", ferrySel = null;   // Auswahl in den Zwischenschritten
+    let modalKey = null, userModal = null, undo = [], undoKey = "", countedOver = G.phase === "over";
+    let seenLog = G.log.length, lastActor = null;
+    const anim = { now: 0, tiles: {}, meeples: {}, leaving: [], floats: [], glow: [], flights: [], die: null, until: 0 };
     const animOn = () => cfg.anim !== false;
+    const X = () => G.rules.ext;
 
     const canvas = h("canvas", { class: "bw-canvas" });
     const banner = h("div", { class: "is-banner" });
@@ -327,8 +421,11 @@ export function mount(root, ctx) {
     gameEl.addEventListener("pointerdown", () => audio.unlock(), { once: true });
 
     const cur = () => G.players[G.cur];
-    const humanTurn = () => G.phase !== "over" && !cur().bot;
+    const who = () => { const a = E.actor(G); return a == null ? G.cur : a; };
+    const actorP = () => G.players[who()];
+    const humanTurn = () => G.phase !== "over" && !actorP().bot;
     const handTile = () => cur().hand[Math.min(sel, cur().hand.length - 1)];
+    const tp = () => G.tp;
 
     // ---------- Vollbild ----------
     const fsEl = () => document.fullscreenElement || document.webkitFullscreenElement;
@@ -355,7 +452,7 @@ export function mount(root, ctx) {
       const w = boardEl.clientWidth, hh = boardEl.clientHeight;
       if (px == null) { px = w / 2; py = hh / 2; }
       const [wx, wy] = toWorld(cam, w, hh, px, py);
-      cam.z = Math.max(22, Math.min(260, cam.z * f));
+      cam.z = Math.max(18, Math.min(260, cam.z * f));
       const [nx, ny] = toWorld(cam, w, hh, px, py);
       cam.x += wx - nx; cam.y += wy - ny;
       camTarget = null; dirty = true;
@@ -410,7 +507,6 @@ export function mount(root, ctx) {
     // ---------- Legen ----------
     let cellCache = null, cellKey = "";
     function legal() {
-      // Felder → erlaubte Drehungen für das gewählte Plättchen
       const id = handTile(), k = G.turn + ":" + id + ":" + Object.keys(G.board).length;
       if (cellKey === k) return cellCache;
       const m = new Map();
@@ -425,15 +521,77 @@ export function mount(root, ctx) {
       const [wx, wy] = toWorld(cam, boardEl.clientWidth, boardEl.clientHeight, p[0], p[1]);
       return [Math.round(wx), Math.round(wy)];
     }
-    function spots() {
-      if (G.phase !== "meeple" || !humanTurn() || !G.last) return [];
-      const T = E.tileAt(G, G.last.x, G.last.y), rt = E.rot(T.t, T.r);
-      return E.meepleSpots(G).map(fi => { const [fx, fy] = E.featPos(T.t, T.r, fi); return { fi, x: G.last.x + fx, y: G.last.y + fy, kind: rt.feats[fi].k, on: meepleSel === fi }; });
+
+    // ---------- Plätze der Zwischenschritte ----------
+    const featXY = (x, y, fi) => { const T = E.tileAt(G, x, y); const [fx, fy] = E.featPos(T.t, T.r, fi); return [x + fx, y + fy]; };
+    const featKind = (x, y, fi) => { const T = E.tileAt(G, x, y); return fi < 0 ? "fly" : E.rot(T.t, T.r).feats[fi].k; };
+    function figTypes() {
+      const s = E.figureSpots(G), out = [];
+      for (const t of ["n", "big", "abbot", "builder", "pig", "fly"]) if (s.some(x => x.t === t)) out.push(t);
+      return out;
+    }
+    /** Alle anklickbaren Plätze der aktuellen Phase: [{id, x, y, kind, t, on, label, fill, small, color, dir, act}] */
+    function spotsNow() {
+      if (!humanTurn()) return [];
+      const T = tp(), out = [];
+      switch (G.phase) {
+        case "meeple": {
+          const types = figTypes();
+          if (!types.includes(figType)) figType = types[0] || null;
+          const rt = E.rot(E.tileAt(G, T.x, T.y).t, E.tileAt(G, T.x, T.y).r);
+          for (const s of E.figureSpots(G)) {
+            if (s.t !== figType) continue;
+            const [x, y] = featXY(T.x, T.y, s.fi);
+            out.push({ id: "f:" + s.t + ":" + s.fi, x, y, kind: s.fi < 0 ? "fly" : rt.feats[s.fi].k, t: s.t, dir: rt.fly != null ? rt.fly : 0, on: pick && pick.t === s.t && pick.fi === s.fi, act: () => { pick = pick && pick.t === s.t && pick.fi === s.fi ? null : { t: s.t, fi: s.fi }; audio.play("meeple"); } });
+          }
+          break;
+        }
+        case "fly":
+          for (const fi of E.flyOptions(G)) { const [x, y] = featXY(T.fly.x, T.fly.y, fi); out.push({ id: "y:" + fi, x, y, kind: featKind(T.fly.x, T.fly.y, fi), t: "n", on: pick === fi, act: () => { if (pick === fi) humanAct({ type: "fly", fi }); else { pick = fi; audio.play("meeple"); } } }); }
+          break;
+        case "gold":
+          for (const [x, y] of E.goldOptions(G)) out.push({ id: "g:" + x + "," + y, x, y, label: "+", fill: "#ffd740", act: () => humanAct({ type: "gold", x, y }) });
+          break;
+        case "magic":
+          for (const s of E.magicSpots(G, magicFig)) { const [x, y] = featXY(s.x, s.y, s.fi); const id = "m:" + s.x + "," + s.y + "," + s.fi; out.push({ id, x, y, t: magicFig, small: true, fill: magicFig === "mage" ? "rgba(180,150,255,.85)" : "rgba(150,220,110,.85)", on: pick === id, act: () => { if (pick === id) confirmStep(); else { pick = id; audio.play("click"); } } }); }
+          break;
+        case "ferry": case "fmove": {
+          const lake = G.phase === "ferry" ? { x: T.x, y: T.y } : ferrySel && ferrySel.i != null ? G.ferries[ferrySel.i] : null;
+          if (G.phase === "fmove" && !lake) {
+            for (const i of T.fc) { const fe = G.ferries[i]; out.push({ id: "c:" + i, x: fe.x, y: fe.y, label: "⛴", fill: "#9fd4f2", act: () => { ferrySel = { i, a: null, b: null }; audio.play("click"); } }); }
+            break;
+          }
+          const L = E.tileAt(G, lake.x, lake.y), rt = E.rot(L.t, L.r);
+          for (const fi of E.piers(G, lake.x, lake.y)) {
+            const [x, y] = featXY(lake.x, lake.y, fi);
+            const chosen = ferrySel && (ferrySel.a === fi || ferrySel.b === fi);
+            out.push({ id: "p:" + fi, x, y, label: SIDE_LETTER[rt.feats[fi].sides[0]], fill: chosen ? "#ffd740" : "rgba(255,255,255,.9)", act: () => pierClick(fi) });
+          }
+          break;
+        }
+        case "msgpick": case "croppick": {
+          const opts = G.phase === "msgpick" ? E.msgPickOptions(G) : E.cropOptions(G, who());
+          for (const i of opts) {
+            const m = G.meeples[i], [x, y] = featXY(m.x, m.y, m.fi);
+            out.push({ id: "k:" + i, x: x + 0.08, y: y - 0.12, label: G.phase === "croppick" && tp().cropMode === "A" ? "+" : "−", fill: pick === i ? "#ffd740" : "rgba(255,255,255,.9)", act: () => { if (pick === i) confirmStep(); else { pick = i; audio.play("click"); } } });
+          }
+          break;
+        }
+      }
+      return out;
+    }
+    function pierClick(fi) {
+      if (!ferrySel) ferrySel = { i: G.phase === "fmove" ? null : -1, a: null, b: null };
+      if (ferrySel.a === fi) ferrySel.a = ferrySel.b, ferrySel.b = null;
+      else if (ferrySel.b === fi) ferrySel.b = null;
+      else if (ferrySel.a == null) ferrySel.a = fi;
+      else ferrySel.b = fi;
+      audio.play("click"); render();
     }
     function spotAt(p) {
       const w = boardEl.clientWidth, hh = boardEl.clientHeight;
       let best = null, bd = Math.max(16, cam.z * 0.16);
-      for (const s of spots()) { const [sx, sy] = toScreen(cam, w, hh, s.x, s.y); const d = Math.hypot(sx - p[0], sy - p[1]); if (d < bd) { bd = d; best = s.fi; } }
+      for (const s of spotsNow()) { const [sx, sy] = toScreen(cam, w, hh, s.x, s.y); const d = Math.hypot(sx - p[0], sy - p[1]); if (d < bd) { bd = d; best = s; } }
       return best;
     }
     function hoverAt(p) {
@@ -443,10 +601,10 @@ export function mount(root, ctx) {
         const nk = legal().has(k) || !E.tileAt(G, c[0], c[1]) ? k : null;
         if ((hoverCell && hoverCell.join(",")) !== nk) { hoverCell = nk ? c : null; dirty = true; }
         canvas.style.cursor = legal().has(k) ? "pointer" : "";
-      } else if (G.phase === "meeple") {
-        const s = spotAt(p);
-        if (s !== hoverSpot) { hoverSpot = s; dirty = true; }
-        canvas.style.cursor = s != null ? "pointer" : "";
+      } else {
+        const s = spotAt(p), id = s ? s.id : null;
+        if (id !== hoverSpot) { hoverSpot = id; dirty = true; }
+        canvas.style.cursor = s ? "pointer" : "";
       }
     }
     function clickAt(p) {
@@ -459,11 +617,13 @@ export function mount(root, ctx) {
         const r = rs.includes(rotSel) ? rotSel : rs[0];
         tent = { x: c[0], y: c[1], r }; rotSel = r;
         audio.play("rotate"); render();
-      } else if (G.phase === "meeple") {
-        const s = spotAt(p);
-        if (s == null) return;
-        meepleSel = meepleSel === s ? undefined : s;
-        audio.play("meeple"); render();
+        return;
+      }
+      const s = spotAt(p);
+      if (s) { s.act(); render(); return; }
+      if (G.phase === "gold") {   // Klick irgendwo auf ein erlaubtes Plättchen
+        const c = cellAt(p);
+        if (E.goldOptions(G).some(([x, y]) => x === c[0] && y === c[1])) humanAct({ type: "gold", x: c[0], y: c[1] });
       }
     }
     function rotate(d) {
@@ -477,25 +637,38 @@ export function mount(root, ctx) {
       } else rotSel = (rotSel + (d > 0 ? 1 : 3)) % 4;
       audio.play("rotate"); render();
     }
-    function confirmPlace() {
-      if (!tent) return;
-      const snap = JSON.stringify(G);
-      const err = E.act(G, { type: "place", t: handTile(), x: tent.x, y: tent.y, r: tent.r });
-      if (err) { toast(err); audio.play("error"); return; }
-      undo = G.phase === "meeple" ? [snap] : [];
-      tent = null; meepleSel = undefined; hoverSpot = null;
+
+    // ---------- Aktionen eines Menschen ----------
+    function humanAct(a) {
+      const snap = JSON.stringify(G), before = G.turn, beforeWho = who();
+      const err = E.act(G, a);
+      if (err) { toast(err); audio.play("error"); return false; }
+      const random = (a.type === "meeple" && a.t === "fly") || (G.fx || []).some(e => e.k === "msg");
+      if (random || G.turn !== before || G.phase === "over" || who() !== beforeWho) undo = [];
+      else undo.push(snap);
+      undoKey = G.turn + ":" + who();
+      tent = null; pick = null; hoverSpot = null; ferrySel = null;
       after();
+      return true;
     }
-    function confirmMeeple(fi) {
-      const err = E.act(G, { type: "meeple", fi: fi === undefined ? null : fi });
-      if (err) { toast(err); audio.play("error"); return; }
-      undo = []; meepleSel = undefined; hoverSpot = null;
-      after();
+    function confirmPlace() { if (tent) humanAct({ type: "place", t: handTile(), x: tent.x, y: tent.y, r: tent.r }); }
+    /** Bestätigen (Enter / Knopf) in den Zwischenschritten */
+    function confirmStep() {
+      switch (G.phase) {
+        case "place": return confirmPlace();
+        case "meeple": return humanAct(pick ? { type: "meeple", t: pick.t, fi: pick.fi } : { type: "meeple", fi: null });
+        case "fly": if (pick != null) humanAct({ type: "fly", fi: pick }); return;
+        case "magic": if (pick) { const [x, y, fi] = pick.slice(2).split(",").map(Number); humanAct({ type: "magic", fig: magicFig, x, y, fi }); } return;
+        case "ferry": if (ferrySel && ferrySel.a != null && ferrySel.b != null) humanAct({ type: "ferry", a: ferrySel.a, b: ferrySel.b }); return;
+        case "fmove": if (ferrySel && ferrySel.i != null && ferrySel.a != null && ferrySel.b != null) humanAct({ type: "fmove", i: ferrySel.i, a: ferrySel.a, b: ferrySel.b }); return;
+        case "msgpick": if (pick != null) humanAct({ type: "msgpick", m: pick }); return;
+        case "croppick": if (pick != null) humanAct({ type: "croppick", m: pick }); return;
+      }
     }
     function doUndo() {
       if (!undo.length) return;
       G = E.revive(JSON.parse(undo.pop()));
-      G.fx = []; tent = null; meepleSel = undefined; hoverSpot = null; cellKey = "";
+      G.fx = []; tent = null; pick = null; hoverSpot = null; ferrySel = null; cellKey = "";
       rec.saved = G; persist(); audio.play("click"); render();
     }
 
@@ -509,16 +682,22 @@ export function mount(root, ctx) {
       } else if (G.phase !== "over") rec.saved = G;
       persist();
       if (sel >= cur().hand.length) sel = 0;
+      if (undoKey !== G.turn + ":" + who()) undo = [];
+      const w = who();
+      if (G.phase !== "over" && w !== lastActor && !G.players[w].bot && G.players.filter(p => !p.bot).length > 1) toast(G.players[w].name + " ist dran.");
+      lastActor = w;
       render();
       processFx((G.fx || []).slice());
       if (G.prevPlace) ensureVisible(G.prevPlace.x, G.prevPlace.y);
+      if (G.phase === "fly" && tp() && tp().fly) ensureVisible(tp().fly.x, tp().fly.y);
       scheduleBots();
     }
 
     // ---------- Bots ----------
     function scheduleBots() {
-      if (botTimer || destroyed || G.phase === "over" || !cur().bot) return;
-      const delay = G.phase === "meeple" ? Math.round((SPEED[cfg.speed] || 600) * 0.6) : (SPEED[cfg.speed] || 600);
+      if (botTimer || destroyed || G.phase === "over" || !actorP().bot) return;
+      const base = SPEED[cfg.speed] || 600;
+      const delay = G.phase === "place" ? base : G.phase === "meeple" ? Math.round(base * 0.6) : Math.round(base * 0.8);
       botTimer = setTimeout(() => {
         botTimer = null;
         if (destroyed || !canvas.isConnected) return;
@@ -536,10 +715,10 @@ export function mount(root, ctx) {
     const center = el => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
     function worldClient(x, y) { const r = canvas.getBoundingClientRect(); const [sx, sy] = toScreen(cam, boardEl.clientWidth, boardEl.clientHeight, x, y); return [r.left + sx, r.top + sy]; }
     function bump(p) { const el = playersEl.querySelector('[data-p="' + p + '"]'); if (!el) return; el.classList.remove("is-bump"); void el.offsetWidth; el.classList.add("is-bump"); }
-    function flyText(from, p, text, delay) {
+    function flyText(from, p, text, delay, bg) {
       if (!animOn()) { setTimeout(() => bump(p), delay); return; }
       const el = playersEl.querySelector('[data-p="' + p + '"]'), to = el ? center(el) : from;
-      const chip = h("div", { class: "is-flychip bw-pts", style: { left: from[0] + "px", top: from[1] + "px", background: G.players[p].color } }, text);
+      const chip = h("div", { class: "is-flychip bw-pts", style: { left: from[0] + "px", top: from[1] + "px", background: bg || G.players[p].color } }, text);
       flyEl.appendChild(chip);
       const dx = to[0] - from[0], dy = to[1] - from[1];
       const a = chip.animate([
@@ -550,33 +729,58 @@ export function mount(root, ctx) {
       ], { duration: 1300, delay, easing: "ease-in-out", fill: "both" });
       a.onfinish = () => { chip.remove(); bump(p); audio.play("soft"); };
     }
+    const playerClient = p => { const el = playersEl.querySelector('[data-p="' + p + '"]'); return el ? center(el) : [0, 0]; };
     function processFx(list) {
       const now = performance.now();
       let d = 0;
       for (const e of list) {
         switch (e.k) {
           case "place": anim.tiles[e.x + "," + e.y] = now; audio.play("tile"); break;
-          case "meeple": anim.meeples[e.x + "," + e.y + "," + e.fi] = now + 120; setTimeout(() => audio.play("meeple"), 120); break;
+          case "meeple": anim.meeples[e.x + "," + e.y + "," + e.fi] = now + (e.flown ? 50 : 120); setTimeout(() => audio.play(e.t === "pig" ? "oink" : e.t === "builder" ? "settlement" : "meeple"), 120); break;
           case "complete": anim.glow.push({ tiles: e.tiles || [], t0: now + 200 }); break;
           case "score": {
             const t0 = now + 250 + d;
             if (e.tiles && e.tiles.length) anim.glow.push({ tiles: e.tiles, t0 });
-            for (const p of e.win) {
-              anim.floats.push({ x: e.x, y: e.y - 0.1, text: "+" + e.pts, color: G.players[p].color, t0 });
-              flyText(worldClient(e.x, e.y), p, "+" + e.pts, 250 + d + 500);
-            }
-            setTimeout(() => audio.play(e.kind === "city" ? "island" : e.kind === "road" ? "coins" : e.kind === "mon" ? "bell" : "horn"), 250 + d);
+            const each = e.each || e.win.map(p => [p, e.pts]);
+            each.forEach(([p, pts], j) => {
+              anim.floats.push({ x: e.x + (j - (each.length - 1) / 2) * 0.3, y: e.y - 0.1, text: "+" + pts, color: G.players[p].color, t0 });
+              flyText(worldClient(e.x, e.y), p, "+" + pts, 250 + d + 500);
+            });
+            setTimeout(() => audio.play(e.kind === "city" ? "island" : e.kind === "road" ? "coins" : e.kind === "mon" || e.kind === "garden" ? "bell" : "horn"), 250 + d);
             d += e.final ? 450 : 250;
             break;
           }
-          case "return": for (const m of e.list) { const T = G.board[m.x + "," + m.y]; const [fx, fy] = E.featPos(T.t, T.r, m.fi); anim.leaving.push({ x: m.x + fx, y: m.y + fy, color: G.players[m.p].color, t0: now + 600 }); } break;
+          case "return": for (const m of e.list) { const T = G.board[m.x + "," + m.y]; if (!T) continue; const [fx, fy] = E.featPos(T.t, T.r, m.fi); anim.leaving.push({ x: m.x + fx, y: m.y + fy, color: G.players[m.p].color, type: m.t, t0: now + 600 }); } break;
           case "draw": if (!G.players[e.p].bot) audio.play("draw"); break;
           case "discard": toast("„" + E.TILES[e.t].name + "“ passt nirgends – aus dem Spiel."); break;
           case "turn": if (!G.players[e.p].bot && G.players.some(x => x.bot)) setTimeout(() => audio.play("turn"), 200); break;
           case "win": setTimeout(() => audio.play("win"), 600 + d); break;
+          case "gold": anim.floats.push({ x: e.x, y: e.y - 0.2, text: "+🪙", color: "#ffd740", t0: now }); audio.play("coins"); break;
+          case "goldtake": flyText(worldClient(e.x, e.y), e.p, "🪙", 300 + d, "#c8961c"); setTimeout(() => audio.play("coins"), 300 + d); d += 120; break;
+          case "goods": { const t = Object.entries(e.goods).map(([w, n]) => (n > 1 ? n + "×" : "") + E.GOODS_ICON[w]).join(" "); flyText(worldClient(e.x, e.y), e.p, t, 500 + d, "#6b4a2a"); setTimeout(() => audio.play("gain", "wool"), 500 + d); break; }
+          case "magic": audio.play("magic"); break;
+          case "magicoff": setTimeout(() => audio.play("soft"), 200 + d); break;
+          case "robber": audio.play("robber"); break;
+          case "rob": flyText(playerClient(e.from), e.p, "+" + e.pts + " 🥷", 600 + d); setTimeout(() => audio.play("steal"), 500 + d); toast(E.duText(G.players[e.p].name + "s Räuber schnappt " + e.pts + " Punkte!")); break;
+          case "fly": {
+            const T = E.tileAt(G, e.from[0], e.from[1]), dir = T ? E.rot(T.t, T.r).fly : 0;
+            anim.die = { x: e.from[0], y: e.from[1], v: e.d, t0: now };
+            anim.flights.push({ from: [e.from[0], e.from[1]], to: e.to, dir, color: G.players[e.p].color, ok: e.ok, t0: now + 900 });
+            audio.play("roll"); setTimeout(() => audio.play("whoosh"), 900);
+            if (!e.ok) setTimeout(() => toast("Gewürfelt: " + e.d + " – kein Landeplatz, der Gefolgsmann kommt zurück."), 1500);
+            d += 1500;
+            break;
+          }
+          case "ferry": audio.play("ship"); break;
+          case "msg": setTimeout(() => audio.play("scroll"), 300 + d); break;
+          case "dark": setTimeout(() => audio.play("bell"), 200 + d); break;
+          case "msgpts": flyText(playerClient(e.p), e.p, "+" + e.pts + " 📜", 200 + d); break;
+          case "crop": audio.play("horn"); break;
+          case "builder": toast("Baumeister! Nach diesem Zug folgt ein Doppelzug."); setTimeout(() => audio.play("offer"), 300); break;
+          case "bonus": if (!G.players[e.p].bot) toast(e.why === "builder" ? "Doppelzug dank Baumeister!" : "Weiterer Zug dank Depesche!"); audio.play("offer"); break;
         }
       }
-      anim.until = Math.max(anim.until, now + d + 2200);
+      anim.until = Math.max(anim.until, now + d + 2400);
       dirty = true;
     }
 
@@ -584,7 +788,7 @@ export function mount(root, ctx) {
     function toast(text) {
       if (!text) return;
       toastEl.textContent = text; toastEl.hidden = false;
-      clearTimeout(toastTimer); toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2400);
+      clearTimeout(toastTimer); toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2600);
     }
     cleanups.push(() => clearTimeout(toastTimer));
 
@@ -602,13 +806,13 @@ export function mount(root, ctx) {
         if (Math.abs(camTarget.x - cam.x) < 0.01 && Math.abs(camTarget.y - cam.y) < 0.01 && Math.abs(camTarget.z - cam.z) < 0.5) camTarget = null;
         dirty = true;
       }
-      const interactive = humanTurn() && (G.phase === "place" || G.phase === "meeple");
+      const interactive = humanTurn();
       const animating = animOn() && t < anim.until;
       if (!dirty && !interactive && !animating) return;
       dirty = false;
       anim.now = t;
       const g = canvas.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      let cells = null, ghost = null;
+      let cells = null, ghost = null, hiTiles = null, ferryPrev = null;
       if (humanTurn() && G.phase === "place" && cur().hand.length) {
         const L = legal();
         cells = [...L.keys()].map(k => k.split(",").map(Number));
@@ -618,8 +822,14 @@ export function mount(root, ctx) {
           ghost = { t: handTile(), x: hoverCell[0], y: hoverCell[1], r: rs ? (rs.includes(rotSel) ? rotSel : rs[0]) : rotSel, ok: !!rs };
         }
       }
+      if (humanTurn() && G.phase === "gold") hiTiles = E.goldOptions(G);
+      if (humanTurn() && G.phase === "fly" && tp().fly) hiTiles = [[tp().fly.x, tp().fly.y, "rgba(120,200,255,1)"]];
+      if (humanTurn() && (G.phase === "ferry" || G.phase === "fmove") && ferrySel && ferrySel.a != null && ferrySel.b != null) {
+        const lake = G.phase === "ferry" ? tp() : G.ferries[ferrySel.i];
+        ferryPrev = { x: lake.x, y: lake.y, a: ferrySel.a, b: ferrySel.b };
+      }
       drawBoard(g, w, hh, {
-        G, cam, t, cells, ghost, spots: spots(), hoverSpot, meepleColor: cur().color,
+        G, cam, t, cells, ghost, spots: spotsNow(), hoverSpot, meepleColor: actorP().color, hiTiles, ferryPrev,
         anim: animOn() ? anim : null, lastColor: G.prevPlace ? G.players[G.prevPlace.p].color : null
       });
     };
@@ -631,7 +841,7 @@ export function mount(root, ctx) {
       if (destroyed || ctx.blocked() || /INPUT|SELECT|TEXTAREA/.test((e.target && e.target.tagName) || "")) return;
       if (e.key === "Escape") {
         if (userModal) { closeUser(); e.preventDefault(); }
-        else if (tent) { tent = null; render(); }
+        else if (tent || pick != null || ferrySel) { tent = null; pick = null; ferrySel = null; render(); }
         else if (gameEl.classList.contains("pseudo-full")) toggleFull();
         return;
       }
@@ -639,7 +849,7 @@ export function mount(root, ctx) {
       if (!humanTurn() || modalKey) return;
       if (e.key === "r" || e.key === "R") { e.preventDefault(); rotate(e.shiftKey ? -1 : 1); }
       else if (e.key === "q" || e.key === "Q") { e.preventDefault(); rotate(-1); }
-      else if (e.key === "Enter") { e.preventDefault(); if (G.phase === "place") confirmPlace(); else if (G.phase === "meeple") confirmMeeple(meepleSel); }
+      else if (e.key === "Enter") { e.preventDefault(); confirmStep(); }
       else if (e.key === "+" || e.key === "=") zoomBy(1.2);
       else if (e.key === "-") zoomBy(1 / 1.2);
     };
@@ -647,11 +857,25 @@ export function mount(root, ctx) {
     cleanups.push(() => window.removeEventListener("keydown", onKey));
 
     // ---------- Seitenleiste ----------
+    function playerExtras(p, i) {
+      const R = G.rules, x = R.ext, out = [];
+      const fig = (t, n, title) => h("span", { class: "bw-fx" + (n ? "" : " off"), title }, figIcon(t, p.color, 16), n > 1 ? h("small", null, "×" + n) : null);
+      if (x.inns && R.bigCount) out.push(fig("big", p.big, "Großer Gefolgsmann" + (p.big ? " im Vorrat" : " auf dem Brett")));
+      if (x.abbot) out.push(fig("abbot", p.abbot, "Abt" + (p.abbot ? " im Vorrat" : " auf dem Brett")));
+      if (x.traders && R.builder) out.push(fig("builder", p.builder, "Baumeister" + (p.builder ? " im Vorrat" : " auf dem Brett")));
+      if (x.traders && R.pigs) out.push(fig("pig", p.pig, "Schwein" + (p.pig ? " im Vorrat" : " auf dem Brett")));
+      if (x.traders) for (const w of Object.keys(E.GOODS)) if (p.goods[w]) out.push(h("span", { class: "bw-fx", title: E.GOODS[w] }, E.GOODS_ICON[w], h("small", null, String(p.goods[w]))));
+      if (x.gold && p.gold) out.push(h("span", { class: "bw-fx", title: p.gold + " Goldbarren = " + E.goldValue(p.gold, R.goldStep) + " Punkte am Ende" }, "🪙", h("small", null, String(p.gold))));
+      if (x.messages) out.push(h("span", { class: "bw-fx", title: "Wertungsfiguren (Depeschen auf 5, 10, 15 …)" }, "📜", h("small", null, p.mk[0] + "·" + p.mk[1])));
+      if (x.robbers && p.rob != null && p.rob >= 0) out.push(h("span", { class: "bw-fx", title: "Räuber bei " + G.players[p.rob].name }, "🥷→", h("span", { class: "is-dot", style: { background: G.players[p.rob].color } })));
+      void i;
+      return out.length ? h("div", { class: "bw-extras" }, out) : null;
+    }
     function render() {
       dirty = true;
-      const R = G.rules, P = cur();
+      const R = G.rules, A = actorP();
       banner.textContent = "";
-      put(banner, h("span", { class: "is-dot", style: { background: P.color } }), h("b", null, P.name), h("span", null, "· noch " + G.deck.length + " Plättchen – " + phaseText()));
+      put(banner, h("span", { class: "is-dot", style: { background: A.color } }), h("b", null, A.name), h("span", null, "· noch " + G.deck.length + " Plättchen – " + phaseText()));
       // Spieler
       playersEl.textContent = "";
       let proj = null;
@@ -659,38 +883,16 @@ export function mount(root, ctx) {
       G.players.forEach((p, i) => {
         const meeplesEl = h("span", { class: "bw-meeples", title: p.meeples + " Gefolgsleute frei" });
         for (let k = 0; k < R.meeples; k++) meeplesEl.appendChild(h("i", { class: k < p.meeples ? "on" : "", style: { color: p.color } }));
-        playersEl.appendChild(h("div", { class: "is-pl" + (i === G.cur && G.phase !== "over" ? " cur" : ""), dataset: { p: String(i) } },
+        playersEl.appendChild(h("div", { class: "is-pl" + (i === G.cur && G.phase !== "over" ? " cur" : "") + (i === who() && i !== G.cur ? " act" : ""), dataset: { p: String(i) } },
           h("span", { class: "is-dot big", style: { background: p.color } }),
           h("div", { class: "is-pl-main" },
             h("div", { class: "is-pl-name" }, p.name, p.bot ? h("small", null, p.level === "easy" ? " Bot leicht" : " Bot") : null),
             h("div", { class: "is-pl-stats" }, meeplesEl,
-              proj && proj[i] !== p.score && G.phase !== "over" ? h("span", { title: "Punkte, wenn das Spiel jetzt enden würde (mit Schlusswertung)" }, "→ " + proj[i]) : null)),
+              proj && proj[i] !== p.score && G.phase !== "over" ? h("span", { title: "Punkte, wenn das Spiel jetzt enden würde (mit Schlusswertung)" }, "→ " + proj[i]) : null),
+            playerExtras(p, i)),
           h("div", { class: "is-vp", title: "Punkte" }, String(p.score))));
       });
-      // Plättchen
-      tileEl.textContent = "";
-      if (G.phase !== "over") {
-        const id = handTile();
-        if (!P.bot && G.phase === "meeple") {
-          put(tileEl, h("div", { class: "is-hand-h" }, "Gefolgsmann setzen?", h("small", null, " · " + P.meeples + " frei")),
-            h("div", { class: "is-muted is-small" }, E.meepleSpots(G).length ? "Klicke auf einen weißen Punkt auf dem gelegten Plättchen – Ritter (Stadt), Wegelagerer (Straße), Mönch (Kloster) oder Bauer (Wiese)." : "Hier ist kein Platz frei."));
-        } else if (P.bot || !id) {
-          put(tileEl, h("div", { class: "is-hand-h" }, P.bot ? P.name + " ist am Zug" : "Kein Plättchen"),
-            id && R.handSize === 1 ? h("div", { class: "bw-curtile" }, tileCanvas(id, 96, 0)) : null);
-        } else if (G.phase === "place") {
-          const r = tent ? tent.r : rotSel;
-          put(tileEl, h("div", { class: "is-hand-h" }, "Dein Plättchen", h("small", null, " · " + E.TILES[id].name)),
-            h("div", { class: "bw-curtile" },
-              btn("⟲", () => rotate(-1), "bw-rot", { title: "Links drehen (Q)" }),
-              h("div", { class: "bw-curwrap" }, tileCanvas(id, 110, r)),
-              btn("⟳", () => rotate(1), "bw-rot", { title: "Rechts drehen (R / Rechtsklick)" })),
-            P.hand.length > 1 ? h("div", { class: "bw-hand" }, P.hand.map((t, i) => h("button", { class: "bw-handtile" + (i === sel ? " on" : ""), type: "button", title: E.TILES[t].name, onclick: () => { sel = i; tent = null; cellKey = ""; render(); } }, tileCanvas(t, 52, 0)))) : null,
-            !legal().size ? h("div", { class: "is-warn" }, "Passt nirgends.") : null);
-        } else {
-          put(tileEl, h("div", { class: "is-hand-h" }, "Gefolgsmann setzen?", h("small", null, " · " + P.meeples + " frei")),
-            h("div", { class: "is-muted is-small" }, E.meepleSpots(G).length ? "Klicke auf einen weißen Punkt auf dem Plättchen." : "Hier ist kein Platz frei."));
-        }
-      }
+      renderTileBox();
       renderActions();
       // Verlauf
       logEl.textContent = "";
@@ -698,33 +900,151 @@ export function mount(root, ctx) {
       logEl.scrollTop = logEl.scrollHeight;
       if (G.log.length !== seenLog) {
         const last = G.log[G.log.length - 1];
-        if (last && cur().bot && /Wertung|Stadt|Straße|Kloster|setzt/.test(last.text)) toast(last.text);
+        if (last && actorP().bot && /Wertung|Stadt|Straße|Kloster|setzt|Depesche|Räuber|Kornkreis|Fähre|Gold/.test(last.text)) toast(last.text);
         seenLog = G.log.length;
       }
       syncModal();
     }
+    const hHead = (t, sub) => h("div", { class: "is-hand-h" }, t, sub ? h("small", null, " · " + sub) : null);
+    const hint = t => h("div", { class: "is-muted is-small" }, t);
+    function renderTileBox() {
+      tileEl.textContent = "";
+      if (G.phase === "over") return;
+      const A = actorP(), T = tp();
+      if (A.bot) {
+        const id = handTile();
+        put(tileEl, hHead(A.name + " ist am Zug", phaseShort()), G.phase === "place" && id && G.rules.handSize === 1 ? h("div", { class: "bw-curtile" }, tileCanvas(id, 96, 0)) : null);
+        return;
+      }
+      switch (G.phase) {
+        case "place": {
+          const id = handTile();
+          if (!id) { put(tileEl, hHead("Kein Plättchen")); return; }
+          const r = tent ? tent.r : rotSel;
+          put(tileEl, hHead("Dein Plättchen", E.TILES[id].name + (G.bonusTurn ? (G.bonusTurn === "builder" ? " · Doppelzug" : " · Extrazug") : "")),
+            h("div", { class: "bw-curtile" },
+              btn("⟲", () => rotate(-1), "bw-rot", { title: "Links drehen (Q)" }),
+              h("div", { class: "bw-curwrap" }, tileCanvas(id, 110, r)),
+              btn("⟳", () => rotate(1), "bw-rot", { title: "Rechts drehen (R / Rechtsklick)" })),
+            cur().hand.length > 1 ? h("div", { class: "bw-hand" }, cur().hand.map((t, i) => h("button", { class: "bw-handtile" + (i === sel ? " on" : ""), type: "button", title: E.TILES[t].name, onclick: () => { sel = i; tent = null; cellKey = ""; render(); } }, tileCanvas(t, 52, 0)))) : null,
+            E.TILES[id].river ? hint("Flussplättchen: nur an das offene Flussende.") : null,
+            !legal().size ? h("div", { class: "is-warn" }, "Passt nirgends.") : null);
+          return;
+        }
+        case "meeple": {
+          const types = figTypes();
+          if (!types.includes(figType)) figType = types[0] || null;
+          const names = { n: "Gefolgsmann", big: "Großer (×" + G.rules.bigWeight + ")", abbot: "Abt", builder: "Baumeister", pig: "Schwein", fly: "Fluggerät" };
+          put(tileEl, hHead("Figur einsetzen?", A.meeples + " frei"),
+            types.length > 1 ? h("div", { class: "bw-figs" }, types.map(t => h("button", { type: "button", class: "bw-fig" + (t === figType ? " on" : ""), onclick: () => { figType = t; pick = null; render(); } }, figIcon(t === "fly" ? "n" : t, A.color, 20), h("span", null, names[t])))) : null,
+            hint(!types.length ? "Hier ist kein Platz frei." :
+              figType === "fly" ? "Klicke auf das Fluggerät: Der Gefolgsmann fliegt 1–" + G.rules.flyMax + " Plättchen weit in Pfeilrichtung." :
+              figType === "builder" ? "Baumeister zu deinem Gefolgsmann: Verlängerst du später dieses Gebiet, machst du einen Doppelzug." :
+              figType === "pig" ? "Schwein zu deinem Bauern: 4 statt 3 Punkte je fertiger Stadt." :
+              figType === "abbot" ? "Der Abt darf auf Kloster oder Garten." :
+              figType === "big" ? "Der große Gefolgsmann zählt für die Mehrheit doppelt." :
+              "Klicke auf einen weißen Punkt – Ritter (Stadt), Wegelagerer (Straße), Mönch (Kloster) oder Bauer (Wiese)."),
+            E.canRecall(G) ? hint("Oder: Abt zurückholen und sofort werten.") : null);
+          return;
+        }
+        case "gold": put(tileEl, hHead("🪙 Goldbarren"), hint("Ein Barren liegt schon auf dem neuen Plättchen. Lege den zweiten auf ein angrenzendes Plättchen (auch schräg).")); return;
+        case "magic": {
+          const forced = T.step === "magic2";
+          put(tileEl, hHead(forced ? "Magier und Hexe im selben Gebiet!" : "🧙 Zauber", forced ? "eine Figur muss weg" : null),
+            h("div", { class: "bw-figs" }, ["mage", "witch"].map(f => h("button", { type: "button", class: "bw-fig" + (f === magicFig ? " on" : ""), onclick: () => { magicFig = f; pick = null; render(); } }, figIcon(f, null, 22), h("span", null, f === "mage" ? "Magier" : "Hexe")))),
+            hint((magicFig === "mage" ? "Magier: +" + G.rules.mageBonus + " Punkt je Plättchen bei der Wertung." : "Hexe: halbiert die Wertung.") + " Wähle eine unfertige Straße oder Stadt (Punkte auf dem Brett)."));
+          return;
+        }
+        case "robber": {
+          const p = who();
+          put(tileEl, hHead("🥷 Räuber", A.name), hint("Setze deinen Räuber zu einem Mitspieler: Bei dessen nächster Wertung bekommst du die Hälfte."),
+            h("div", { class: "bw-figs" }, G.players.map((q, i) => i === p ? null : btn(h("span", null, h("span", { class: "is-dot", style: { background: q.color } }), " " + q.name + " (" + q.score + ")"), () => humanAct({ type: "robber", target: i }), "btn ghost sm" + (A.rob === i ? " on" : "")))));
+          return;
+        }
+        case "fly": put(tileEl, hHead("🪂 Landung", "Würfel: " + T.fly.d), hint("Wähle, wo dein Gefolgsmann landet (auch zu anderen dazu).")); return;
+        case "ferry": put(tileEl, hHead("⛴️ Fähre einsetzen"), hint("Klicke zwei Stege des Sees an – die Fähre verbindet sie zu einer Straße.")); return;
+        case "fmove": put(tileEl, hHead("⛴️ Fähre versetzen?"), hint(ferrySel && ferrySel.i != null ? "Wähle zwei Stege für die neue Lage." : "Deine Straße führt zu einer Fähre. Klicke auf ⛴, um sie zu versetzen – oder lass sie liegen.")); return;
+        case "message": {
+          const c = T.card, M = E.MESSAGES[c];
+          put(tileEl, hHead("📜 Depesche"), h("div", { class: "bw-msg" }, h("b", null, c + ". " + M.name), h("div", null, M.text), h("small", null, "Wert jetzt: " + (c === 4 ? "ein weiterer Zug" : E.messageValue(G, c) + (c === 8 ? " (mit Gefolgsmann zurück)" : " Punkte")))));
+          return;
+        }
+        case "msgpick": put(tileEl, hHead("📜 Gefolgsmann wählen"), hint("Klicke auf einen deiner Gefolgsleute: Mit Mehrheit wird das Gebiet gewertet, danach kommt er zurück.")); return;
+        case "crop": {
+          const k = E.TILES[T.t].crop;
+          put(tileEl, hHead("🌀 Kornkreis", E.CROP_NAME[k]), hint("Du entscheidest für alle: A = jeder darf einen " + E.ROLE_NAME[k] + " zu einem eigenen dazusetzen. B = jeder muss einen " + E.ROLE_NAME[k] + " zurücknehmen."));
+          return;
+        }
+        case "croppick": {
+          const k = E.TILES[T.t].crop;
+          put(tileEl, hHead("🌀 Kornkreis", A.name), hint(T.cropMode === "A" ? "Du darfst einen " + E.ROLE_NAME[k] + " zu einem deiner " + E.ROLE_NAME[k] + " dazusetzen (+)." : "Du musst einen deiner " + E.ROLE_NAME[k] + " zurücknehmen (−)."));
+          return;
+        }
+      }
+    }
+    function phaseShort() {
+      switch (G.phase) {
+        case "place": return "legt ein Plättchen"; case "meeple": return "setzt eine Figur"; case "gold": return "Goldbarren";
+        case "magic": return "Magier oder Hexe"; case "robber": return "Räuber"; case "fly": return "Landung";
+        case "ferry": case "fmove": return "Fähre"; case "message": case "msgpick": return "Depesche"; case "crop": case "croppick": return "Kornkreis";
+      }
+      return "";
+    }
     function phaseText() {
-      const P = cur();
+      const A = actorP();
       if (G.phase === "over") return "Spielende";
-      if (P.bot) return G.phase === "place" ? "legt ein Plättchen …" : "überlegt …";
-      if (G.phase === "place") return tent ? "drehen (R) und mit Enter legen" : "wähle ein Feld für dein Plättchen";
-      return "Gefolgsmann setzen oder ohne weiter (Enter)";
+      if (A.bot) return phaseShort() + " …";
+      switch (G.phase) {
+        case "place": return tent ? "drehen (R) und mit Enter legen" : "wähle ein Feld für dein Plättchen";
+        case "meeple": return "Figur setzen oder ohne weiter (Enter)";
+        case "gold": return "Goldbarren auf ein Nachbarplättchen";
+        case "magic": return "Magier oder Hexe versetzen";
+        case "robber": return "Räuber setzen?";
+        case "fly": return "Landeplatz wählen";
+        case "ferry": return "Fähre zwischen zwei Stege";
+        case "fmove": return "Fähre versetzen oder weiter";
+        case "message": return "Depesche ausführen oder Punkte";
+        case "msgpick": return "Gefolgsmann wählen";
+        case "crop": return "A oder B für alle";
+        case "croppick": return tp().cropMode === "A" ? "Gefolgsmann dazusetzen?" : "Gefolgsmann zurücknehmen";
+      }
+      return "";
     }
     function renderActions() {
       actionsEl.textContent = "";
       if (G.phase === "over") { actionsEl.appendChild(btn("Ergebnis ansehen", () => { modalKey = null; syncModal(true); }, "btn")); return; }
-      if (!humanTurn()) { actionsEl.appendChild(h("div", { class: "is-wait" }, h("span", { class: "spinner" }), " Warte auf " + cur().name + " …")); return; }
-      if (G.phase === "place") {
-        put(actionsEl, h("div", { class: "is-row is-wrap" },
-          btn("✓ Hier legen", confirmPlace, "btn", { disabled: !tent }),
-          tent ? btn("✕ Abbrechen", () => { tent = null; render(); }, "btn ghost") : null),
-          h("div", { class: "is-muted is-small" }, "Tipp: nochmal auf das Plättchen klicken dreht es weiter."));
-      } else {
-        const any = E.meepleSpots(G).length > 0;
-        put(actionsEl, h("div", { class: "is-row is-wrap" },
-          any ? btn(meepleSel === undefined ? "Ohne Gefolgsmann weiter" : "✓ Gefolgsmann setzen", () => confirmMeeple(meepleSel), "btn") : btn("Weiter", () => confirmMeeple(undefined), "btn"),
-          meepleSel !== undefined ? btn("✕ Doch nicht", () => { meepleSel = undefined; render(); }, "btn ghost") : null,
-          undo.length ? btn("↶ Plättchen zurücknehmen", doUndo, "btn ghost", { title: "Strg+Z" }) : null));
+      if (!humanTurn()) { actionsEl.appendChild(h("div", { class: "is-wait" }, h("span", { class: "spinner" }), " Warte auf " + actorP().name + " …")); return; }
+      const undoBtn = undo.length ? btn("↶ Zurück", doUndo, "btn ghost", { title: "Letzten Schritt zurücknehmen (Strg+Z)" }) : null;
+      const row = (...b) => h("div", { class: "is-row is-wrap" }, ...b, undoBtn);
+      const T = tp();
+      switch (G.phase) {
+        case "place":
+          put(actionsEl, h("div", { class: "is-row is-wrap" }, btn("✓ Hier legen", confirmPlace, "btn", { disabled: !tent }), tent ? btn("✕ Abbrechen", () => { tent = null; render(); }, "btn ghost") : null),
+            hint("Tipp: nochmal auf das Plättchen klicken dreht es weiter."));
+          break;
+        case "meeple": {
+          const any = E.figureSpots(G).length > 0;
+          put(actionsEl, row(
+            any ? btn(pick ? "✓ Setzen" : "Ohne Figur weiter", () => confirmStep(), "btn") : btn("Weiter", () => confirmStep(), "btn"),
+            pick ? btn("✕ Doch nicht", () => { pick = null; render(); }, "btn ghost") : null,
+            E.canRecall(G) && !pick ? btn("Abt zurückholen", () => humanAct({ type: "meeple", recall: true }), "btn ghost") : null));
+          break;
+        }
+        case "gold": put(actionsEl, row()); break;
+        case "magic": put(actionsEl, row(btn("✓ Setzen", confirmStep, "btn", { disabled: !pick }))); break;
+        case "robber": put(actionsEl, row(btn(actorP().rob != null && actorP().rob >= 0 ? "Räuber stehen lassen" : "Nicht setzen", () => humanAct({ type: "robber", target: null }), "btn ghost"))); break;
+        case "fly": put(actionsEl, row(btn("✓ Landen", confirmStep, "btn", { disabled: pick == null }))); break;
+        case "ferry": put(actionsEl, row(btn("✓ Fähre einsetzen", confirmStep, "btn", { disabled: !(ferrySel && ferrySel.a != null && ferrySel.b != null) }), ferrySel ? btn("✕", () => { ferrySel = null; render(); }, "btn ghost") : null)); break;
+        case "fmove": put(actionsEl, row(
+          ferrySel && ferrySel.i != null ? btn("✓ Versetzen", confirmStep, "btn", { disabled: !(ferrySel.a != null && ferrySel.b != null) }) : null,
+          ferrySel ? btn("✕", () => { ferrySel = null; render(); }, "btn ghost") : null,
+          btn("Liegen lassen", () => humanAct({ type: "fmove", skip: true }), ferrySel ? "btn ghost" : "btn"))); break;
+        case "message": put(actionsEl, row(btn("Ausführen", () => humanAct({ type: "message", take: "do" }), "btn"), btn(G.rules.msgPts + " Punkte nehmen", () => humanAct({ type: "message", take: "pts" }), "btn ghost"))); break;
+        case "msgpick": put(actionsEl, row(btn("✓ Werten", confirmStep, "btn", { disabled: pick == null }))); break;
+        case "crop": put(actionsEl, row(btn("A: alle setzen dazu", () => humanAct({ type: "crop", mode: "A" }), "btn"), btn("B: alle nehmen zurück", () => humanAct({ type: "crop", mode: "B" }), "btn ghost"))); break;
+        case "croppick": put(actionsEl, row(
+          btn(T.cropMode === "A" ? "✓ Dazusetzen" : "✓ Zurücknehmen", confirmStep, "btn", { disabled: pick == null }),
+          T.cropMode === "A" ? btn("Keinen dazu", () => humanAct({ type: "croppick", m: null }), "btn ghost") : null)); break;
       }
     }
 
@@ -756,17 +1076,21 @@ export function mount(root, ctx) {
     }
     function rulesModal(box) {
       mHead(box, "Regeln dieses Spiels");
-      put(box, h("ul", { class: "is-rlist" }, rulesSummary(G.rules).map(t => h("li", null, t))), h("div", { class: "is-row is-end" }, closeBtn()));
+      put(box, h("ul", { class: "is-rlist" }, rulesSummary(G.rules).map(t => h("li", null, t))), howTo(G.rules), h("div", { class: "is-row is-end" }, closeBtn()));
     }
     function overModal(box) {
       const order = G.players.map((p, i) => ({ p, i })).sort((a, b) => b.p.score - a.p.score);
       const w = G.players[G.winners[0]];
+      const cols = [["city", KIND_ICON.city, "Städte"], ["road", KIND_ICON.road, "Straßen"], ["mon", KIND_ICON.mon, "Klöster & Gärten"], ["field", KIND_ICON.field, "Wiesen"]];
+      if (G.rules.ext.traders) cols.push(["goods", "🍷", "Waren"]);
+      if (G.rules.ext.gold) cols.push(["gold", "🪙", "Gold"]);
+      if (G.players.some(p => p.cat.extra)) cols.push(["extra", "✨", "Depeschen, Räuber & Co."]);
       mHead(box, "🏆 " + G.winners.map(i => G.players[i].name).join(" & ") + (G.winners.length > 1 ? " gewinnen!" : " gewinnt!"), w.bot ? "Diesmal war ein Bot vorne." : "Glückwunsch – " + w.score + " Punkte!");
       put(box,
-        h("table", { class: "is-result" },
-          h("tr", null, h("th", null, ""), h("th", null, "Spieler"), h("th", null, "Punkte"), h("th", { title: "Städte" }, KIND_ICON.city), h("th", { title: "Straßen" }, KIND_ICON.road), h("th", { title: "Klöster" }, KIND_ICON.mon), h("th", { title: "Wiesen" }, KIND_ICON.field)),
+        h("div", { class: "bw-reswrap" }, h("table", { class: "is-result" },
+          h("tr", null, h("th", null, ""), h("th", null, "Spieler"), h("th", null, "Punkte"), cols.map(([, ic, t]) => h("th", { title: t }, ic))),
           order.map((o, k) => h("tr", null, h("td", null, (k + 1) + "."), h("td", null, h("span", { class: "is-dot", style: { background: o.p.color } }), " " + o.p.name), h("td", null, h("b", null, String(o.p.score))),
-            h("td", null, String(o.p.cat.city)), h("td", null, String(o.p.cat.road)), h("td", null, String(o.p.cat.mon)), h("td", null, String(o.p.cat.field))))),
+            cols.map(([c]) => h("td", null, String(o.p.cat[c] || 0))))))),
         G.discarded ? h("div", { class: "is-muted is-small" }, G.discarded + " Plättchen passten nirgends und kamen aus dem Spiel.") : null,
         h("div", { class: "is-row is-end is-wrap" },
           btn("Brett ansehen", () => { modalKey = "closed-over"; modalEl.hidden = true; modalEl.textContent = ""; camTarget = fitCam(G, boardEl.clientWidth, boardEl.clientHeight); }),
@@ -774,7 +1098,7 @@ export function mount(root, ctx) {
           btn("Revanche", () => startGame(), "btn")));
     }
 
-    if (window.__isDebug) window.__bw = { get G() { return G; }, get cam() { return cam; }, E, board: boardEl };
+    if (window.__isDebug) window.__bw = { get G() { return G; }, get cam() { return cam; }, E, board: boardEl, act: humanAct, spots: () => spotsNow().map(s => ({ id: s.id, xy: worldClient(s.x, s.y) })) };
     render();
     scheduleBots();
   }

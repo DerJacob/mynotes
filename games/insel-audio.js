@@ -87,6 +87,10 @@ export function createAudio() {
     meeple() { tone(420, 0.09, { slide: 620, vol: 0.18, type: "triangle" }); noise(0.05, { filter: "lowpass", f: 1500, vol: 0.15, delay: 0.05 }); },
     bell() { [988, 1319].forEach((f, i) => tone(f, 0.9, { vol: 0.12, delay: i * 0.02 })); tone(494, 1.1, { vol: 0.06 }); },
     draw() { noise(0.14, { filter: "bandpass", f: 2500, sweep: 900, q: 1.5, vol: 0.12 }); },
+    magic() { [1047, 1319, 1568, 2093, 2637].forEach((f, i) => tone(f, 0.35, { vol: 0.07, type: "triangle", delay: i * 0.05 })); noise(0.4, { filter: "highpass", f: 6000, vol: 0.06 }); },
+    whoosh() { noise(0.55, { filter: "bandpass", f: 400, sweep: 2600, q: 1.2, vol: 0.22 }); },
+    oink() { tone(330, 0.12, { type: "square", slide: 220, vol: 0.06, lp: 900 }); tone(300, 0.14, { type: "square", slide: 200, vol: 0.06, lp: 900, delay: 0.16 }); },
+    scroll() { noise(0.1, { filter: "bandpass", f: 1800, q: 1.5, vol: 0.16 }); noise(0.12, { filter: "bandpass", f: 1400, q: 1.5, vol: 0.14, delay: 0.12 }); tone(660, 0.25, { vol: 0.08, delay: 0.22, type: "triangle" }); },
     win() {
       [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.25, { type: "triangle", vol: 0.16, delay: i * 0.13 }));
       [523, 659, 784, 1047].forEach(f => tone(f, 1.1, { type: "triangle", vol: 0.1, delay: 0.6 }));

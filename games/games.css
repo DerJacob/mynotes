@@ -568,3 +568,31 @@ select.is-input { padding-right: 6px; }
 .bw-deckname { font-size: .74rem; color: var(--muted); min-height: 2.2em; }
 .bw-startbtn { font: inherit; font-size: .72rem; background: none; border: 0; color: var(--muted); cursor: pointer; }
 .bw-deckitem.start .bw-startbtn { color: var(--accent); }
+/* Burgen & Wege: Erweiterungen */
+.is-pl.act { border-style: dashed; border-color: var(--text); box-shadow: none; }
+.bw-figcv { display: block; flex: none; }
+.bw-figs { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+.bw-fig { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px 5px 6px; border-radius: 10px; border: 1px solid var(--line-strong); background: var(--surface2, var(--hover)); color: var(--text); font: inherit; font-size: .82rem; cursor: pointer; }
+.bw-fig:hover { border-color: var(--accent); }
+.bw-fig.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); background: var(--accent-soft); }
+.btn.on { border-color: var(--accent); }
+.bw-extras { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; font-size: .74rem; color: var(--muted); align-items: center; }
+.bw-fx { display: inline-flex; align-items: center; gap: 2px; }
+.bw-fx.off { opacity: .3; }
+.bw-fx small { font-size: .72rem; }
+.bw-msg { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border-radius: 10px; background: #f3e6c4; color: #3b2a12; border: 1px solid #c9a96a; box-shadow: inset 0 0 14px rgba(120, 80, 20, .18); font-size: .88rem; }
+.bw-msg small { color: #6b5532; }
+.bw-exts { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 8px; }
+.bw-ext { border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; background: var(--surface2, var(--hover)); }
+.bw-ext.on { border-color: var(--accent); }
+.bw-exthead { display: flex; align-items: flex-start; gap: 8px; cursor: pointer; }
+.bw-exthead input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--accent); flex: none; }
+.bw-exticon { font-size: 1.3rem; line-height: 1; flex: none; }
+.bw-extname { display: flex; flex-direction: column; gap: 2px; font-size: .88rem; }
+.bw-extname small { color: var(--muted); font-size: .76rem; }
+.bw-extparams { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.bw-deckwrap { display: flex; flex-direction: column; gap: 14px; }
+.bw-dgh { font-weight: 700; margin-bottom: 6px; }
+.bw-dgh small { font-weight: 400; color: var(--muted); }
+.bw-deckname small { display: block; font-size: .68rem; opacity: .8; }
+.bw-reswrap { overflow-x: auto; }
