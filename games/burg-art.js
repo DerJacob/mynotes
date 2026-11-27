@@ -32,7 +32,6 @@ export function star(g, x, y, ro, ri, color, n = 5) {
 }
 /** Punkt um die Plättchenmitte drehen (k × 90° im Uhrzeigersinn) */
 const rpt = (x, y, k, S) => { for (let i = 0; i < k; i++) [x, y] = [S - y, x]; return [x, y]; };
-function rpath(p, k, S) { if (!k) return p; const q = new Path2D(); q.addPath(p, new DOMMatrix().translate(S / 2, S / 2).rotate(90 * k).translate(-S / 2, -S / 2)); return q; }
 
 // ---------------------------------------------------------------------
 // Geometrie
@@ -46,18 +45,70 @@ function cityShape(sides) {
   for (let k = 0; k < 4; k++) if (set.has(k % 4) && set.has((k + 3) % 4)) return { kind: "corner", k };
   return { kind: "cap", k: sides[0] };
 }
-/** Stadtfläche, Mauerpfad und Mauerkurven (Quadratisch: [p0, c, p1]) – fertig gedreht */
-function cityGeom(f, S) {
+/**
+ * Stadtfläche und Mauern – fertig gedreht.
+ * Jede Mauer trifft senkrecht auf die Plättchenkante, immer an derselben Stelle (knapp neben der Ecke),
+ * damit sie beim Nachbarplättchen nahtlos weiterläuft. Dazwischen schwingt sie leicht (fester Zufall je Plättchen).
+ * Teilen sich zwei getrennte Städte eine Ecke, laufen ihre Mauern spitz in diese Ecke.
+ */
+const WALL_IN = 0.026;
+function hermite(P0, T0, P1, T1, n) {
+  const d = Math.hypot(P1[0] - P0[0], P1[1] - P0[1]) * 0.42;
+  const C1 = [P0[0] + T0[0] * d, P0[1] + T0[1] * d], C2 = [P1[0] - T1[0] * d, P1[1] - T1[1] * d], out = [];
+  for (let i = 0; i <= n; i++) {
+    const t = i / n, u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, e = t * t * t;
+    out.push([a * P0[0] + b * C1[0] + c * C2[0] + e * P1[0], a * P0[1] + b * C1[1] + c * C2[1] + e * P1[1]]);
+  }
+  return out;
+}
+function wallLine(keys, R, amp) {
+  const pts = [];
+  for (let i = 0; i < keys.length - 1; i++) { const seg = hermite(keys[i].p, keys[i].t, keys[i + 1].p, keys[i + 1].t, 26); if (i) seg.shift(); pts.push(...seg); }
+  const ph = [R() * TAU, R() * TAU, R() * TAU], fr = [1.5 + R() * 1.2, 3 + R() * 1.5, 5.5 + R() * 2.5], am = [1, 0.45, 0.22];
+  const n = pts.length - 1;
+  return pts.map((p, i) => {
+    if (i === 0 || i === n) return p;
+    const t = i / n, env = Math.pow(Math.sin(Math.PI * t), 2);
+    const A = pts[i - 1], B = pts[i + 1], [tx, ty] = norm(B[0] - A[0], B[1] - A[1]);
+    let w = 0; for (let j = 0; j < 3; j++) w += Math.sin(TAU * fr[j] * t + ph[j]) * am[j];
+    const o = w / 1.67 * amp * env;
+    return [p[0] - ty * o, p[1] + tx * o];
+  });
+}
+const CORNER_OF = { "0,1": [1, 0], "1,2": [1, 1], "2,3": [0, 1], "0,3": [0, 0] };
+function cityGeom(f, S, others, R, calm) {
   const { kind, k } = cityShape(f.sides);
-  const fill = new Path2D(), wall = new Path2D(), curves = [];
-  const Q = (p0, c, p1) => { curves.push([p0, c, p1]); wall.moveTo(...p0); wall.quadraticCurveTo(...c, ...p1); };
+  const e = WALL_IN, j = () => (R() - 0.5) * 0.06;
+  let walls = [], corners = [];
+  if (kind === "cap") walls = [[{ p: [1 - e, 0], t: [0, 1], a: 0, b: 1 }, { p: [0.5 + j(), 0.29 + j() * 0.6], t: [-1, (R() - 0.5) * 0.25] }, { p: [e, 0], t: [0, -1], a: 0, b: 3 }]];
+  else if (kind === "corner") { const m = 0.53 + j() * 0.4; walls = [[{ p: [1 - e, 0], t: [0, 1], a: 0, b: 1 }, { p: [m, m], t: [-Math.SQRT1_2, Math.SQRT1_2] }, { p: [0, 1 - e], t: [-1, 0], a: 3, b: 2 }]]; corners = [[0, 0]]; }
+  else if (kind === "band") walls = [
+    [{ p: [0, e], t: [1, 0], a: 3, b: 0 }, { p: [0.5 + j(), 0.22 + j() * 0.5], t: [1, 0] }, { p: [1, e], t: [1, 0], a: 1, b: 0 }],
+    [{ p: [1, 1 - e], t: [-1, 0], a: 1, b: 2 }, { p: [0.5 + j(), 0.78 + j() * 0.5], t: [-1, 0] }, { p: [0, 1 - e], t: [-1, 0], a: 3, b: 2 }]];
+  else if (kind === "three") { walls = [[{ p: [1, 1 - e], t: [-1, 0], a: 1, b: 2 }, { p: [0.5 + j(), 0.71 + j() * 0.5], t: [-1, (R() - 0.5) * 0.2] }, { p: [0, 1 - e], t: [-1, 0], a: 3, b: 2 }]]; corners = [[0, 0], [1, 0]]; }
+  const RP = ([x, y]) => rpt(x * S, y * S, k, S);
+  const RV = ([dx, dy]) => { for (let i = 0; i < k; i++) [dx, dy] = [-dy, dx]; return norm(dx, dy); };
+  const amp = S * (calm ? 0.01 : 0.02);
+  const lines = walls.map(ws => wallLine(ws.map((q, qi) => {
+    const key = { p: RP(q.p), t: RV(q.t) };
+    if (q.a != null) {
+      const a = (q.a + k) % 4, b = (q.b + k) % 4;
+      if (others.includes(b)) {   // Ecke mit einer anderen Stadt: spitz in die Ecke
+        const K = CORNER_OF[Math.min(a, b) + "," + Math.max(a, b)], KP = [K[0] * S, K[1] * S], c = norm(S / 2 - KP[0], S / 2 - KP[1]);
+        key.p = KP; key.t = qi === 0 ? c : [-c[0], -c[1]];
+      }
+    }
+    return key;
+  }), R, amp));
+  const fill = new Path2D(), wall = new Path2D();
   if (kind === "full") fill.rect(0, 0, S, S);
-  else if (kind === "cap") { fill.moveTo(0, 0); fill.lineTo(S, 0); fill.quadraticCurveTo(S / 2, S * 0.56, 0, 0); Q([S, 0], [S / 2, S * 0.56], [0, 0]); }
-  else if (kind === "corner") { fill.moveTo(0, 0); fill.lineTo(S, 0); fill.quadraticCurveTo(S * 0.56, S * 0.56, 0, S); Q([S, 0], [S * 0.56, S * 0.56], [0, S]); }
-  else if (kind === "band") { fill.moveTo(0, 0); fill.quadraticCurveTo(S / 2, S * 0.44, S, 0); fill.lineTo(S, S); fill.quadraticCurveTo(S / 2, S * 0.56, 0, S); Q([0, 0], [S / 2, S * 0.44], [S, 0]); Q([S, S], [S / 2, S * 0.56], [0, S]); }
-  else if (kind === "three") { fill.moveTo(0, 0); fill.lineTo(S, 0); fill.lineTo(S, S); fill.quadraticCurveTo(S / 2, S * 0.42, 0, S); Q([S, S], [S / 2, S * 0.42], [0, S]); }
-  fill.closePath();
-  return { kind, fill: rpath(fill, k, S), wall: rpath(wall, k, S), curves: curves.map(c => c.map(([x, y]) => rpt(x, y, k, S))) };
+  else {
+    lines.flat().forEach((p, i) => i ? fill.lineTo(p[0], p[1]) : fill.moveTo(p[0], p[1]));
+    for (const c of corners) fill.lineTo(...RP(c));
+    fill.closePath();
+  }
+  for (const L of lines) L.forEach((p, i) => i ? wall.lineTo(p[0], p[1]) : wall.moveTo(p[0], p[1]));
+  return { kind, fill, wall, lines };
 }
 const qpt = ([p0, c, p1], t) => [(1 - t) * (1 - t) * p0[0] + 2 * (1 - t) * t * c[0] + t * t * p1[0], (1 - t) * (1 - t) * p0[1] + 2 * (1 - t) * t * c[1] + t * t * p1[1]];
 const norm = (x, y) => { const d = Math.hypot(x, y) || 1; return [x / d, y / d]; };
@@ -252,13 +303,13 @@ function gatehouse(g, x, y, dir, S) {
 function cityWall(g, wall, S) {
   const w = S * 0.052;
   g.save(); g.lineCap = "butt"; g.lineJoin = "round";
-  g.save(); g.translate(S * 0.014, S * 0.02); g.strokeStyle = "rgba(30,25,10,.3)"; g.lineWidth = w * 1.5; g.stroke(wall); g.restore();
-  g.save(); g.translate(0, w * 0.6); g.strokeStyle = "#857559"; g.lineWidth = w * 1.05; g.stroke(wall);
-  g.setLineDash([w * 0.5, w * 0.5]); g.strokeStyle = "rgba(60,50,35,.35)"; g.lineWidth = w * 0.9; g.stroke(wall); g.restore();
-  g.strokeStyle = "#5e503a"; g.lineWidth = w * 1.18; g.stroke(wall);
-  g.strokeStyle = "#cfc09c"; g.lineWidth = w; g.stroke(wall);
-  g.setLineDash([w * 0.5, w * 0.42]); g.strokeStyle = "#ece0c0"; g.lineWidth = w * 0.92; g.stroke(wall);
-  g.setLineDash([]); g.strokeStyle = "#a8956d"; g.lineWidth = w * 0.22; g.stroke(wall);
+  g.strokeStyle = "rgba(30,25,10,.18)"; g.lineWidth = w * 2.1; g.stroke(wall);
+  g.strokeStyle = "rgba(30,25,10,.25)"; g.lineWidth = w * 1.55; g.stroke(wall);
+  g.strokeStyle = "#5e503a"; g.lineWidth = w * 1.2; g.stroke(wall);
+  g.strokeStyle = "#a8966f"; g.lineWidth = w * 1.02; g.stroke(wall);
+  g.strokeStyle = "#cfc09c"; g.lineWidth = w * 0.78; g.stroke(wall);
+  g.setLineDash([w * 0.5, w * 0.42]); g.strokeStyle = "#ece0c0"; g.lineWidth = w * 0.7; g.stroke(wall);
+  g.setLineDash([]); g.strokeStyle = "#a8956d"; g.lineWidth = w * 0.18; g.stroke(wall);
   g.restore();
 }
 function shieldArt(g, x, y, k) {
@@ -278,8 +329,7 @@ function drawCity(g, C, S, R, avoid, special) {
   const H = hitCtx();
   // Boden
   g.save(); g.clip(C.fill);
-  const gr = g.createRadialGradient(S / 2, S / 2, S * 0.05, S / 2, S / 2, S * 0.75); gr.addColorStop(0, "#dcc79d"); gr.addColorStop(1, "#c4ab7a");
-  g.fillStyle = gr; g.fillRect(0, 0, S, S);
+  g.fillStyle = "#d3bd91"; g.fillRect(0, 0, S, S);
   for (let i = 0; i < S * 1.2; i++) { g.fillStyle = R() < 0.5 ? "rgba(120,95,60,.18)" : "rgba(255,245,220,.22)"; const s = S * (0.006 + R() * 0.008); g.fillRect(R() * S, R() * S, s, s * 0.7); }
   // Plätze und Gassen
   const wallW = S * 0.052;
@@ -321,7 +371,8 @@ function drawCity(g, C, S, R, avoid, special) {
     H.lineWidth = streetW + Math.max(w, d) * 0.9; if (H.isPointInStroke(streets, x, y)) continue;
     if (avoid.some(([ax, ay, ar]) => Math.hypot(x - ax, y - ay) < ar + w * 0.5)) continue;
     if (R() < 0.1) continue;
-    houses.push({ x, y, w, d, h: S * (0.026 + R() * 0.016), roof: ROOFS[Math.floor(R() * ROOFS.length)], v: R() < 0.5 });
+    const hh = S * (0.026 + R() * 0.016);
+    houses.push({ x, y, w, d, h: hh, roof: ROOFS[Math.floor(R() * ROOFS.length)], v: R() < 0.5 });
   }
   houses.sort((a, b) => a.y - b.y);
   for (const hs of houses) {
@@ -332,9 +383,9 @@ function drawCity(g, C, S, R, avoid, special) {
   // Mauer, Türme
   if (C.kind !== "full") {
     cityWall(g, C.wall, S);
-    for (const cv of C.curves) {
-      const ts = C.kind === "cap" ? [0.32, 0.68] : C.kind === "band" ? [0.5] : [0.27, 0.73];
-      for (const t of ts) { const [x, y] = qpt(cv, t); if (avoid.some(([ax, ay, ar]) => Math.hypot(x - ax, y - ay) < ar)) continue; roundTower(g, x, y + S * 0.012, S * 0.034, R() < 0.25 ? "#5d6575" : "#8f3a26"); }
+    for (const L of C.lines) {
+      const ts = C.kind === "cap" ? [0.3, 0.7] : C.kind === "band" ? [0.5] : [0.27, 0.73];
+      for (const t of ts) { const [x, y] = L[Math.round(t * (L.length - 1))]; if (avoid.some(([ax, ay, ar]) => Math.hypot(x - ax, y - ay) < ar)) continue; roundTower(g, x, y + S * 0.012, S * 0.034, R() < 0.25 ? "#5d6575" : "#8f3a26"); }
     }
   }
 }
@@ -557,7 +608,10 @@ export function drawTileArt(g, id, S) {
   const endR = T.lake ? lakeR * 0.92 : T.crop ? cropR * 0.95 : 0;
   const cities = [], roads = [], rivers = [];
   rt.feats.forEach((f, i) => {
-    if (f.k === "city") cities.push({ f, i, ...cityGeom(f, S) });
+    if (f.k === "city") {
+      const others = rt.feats.filter(o => o.k === "city" && o !== f).flatMap(o => o.sides);
+      cities.push({ f, i, ...cityGeom(f, S, others, rng(hash(id + ":" + i) + 77), !!(T.road && T.road.length)) });
+    }
     else if (f.k === "road") roads.push({ f, i, ...lineGeom(f, S, hub, endR) });
     else if (f.k === "river") rivers.push({ f, i, ...lineGeom(f, S, hub, 0) });
   });

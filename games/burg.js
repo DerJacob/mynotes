@@ -6,7 +6,7 @@
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke inkl. Stapel), last (Einstellungen) }
 // =====================================================================
 import * as E from "./burg-engine.js?v=2";
-import { drawBoard, tileImage, pumpTiles, toScreen, toWorld, fitCam, meeple as drawMeeple, magicFigure } from "./burg-draw.js?v=3";
+import { drawBoard, tileImage, pumpTiles, toScreen, toWorld, fitCam, meeple as drawMeeple, magicFigure } from "./burg-draw.js?v=4";
 import { createAudio } from "./insel-audio.js?v=3";
 
 const BOT_NAMES = ["Anna", "Bruno", "Clara", "Doris", "Emil", "Frieda", "Gustav"];

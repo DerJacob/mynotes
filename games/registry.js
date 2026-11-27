@@ -58,7 +58,7 @@ export const GAMES = [
     emoji: "🏰",
     desc: "Plättchen legen, Städte, Straßen und Klöster bauen – nach den Regeln des Lege-Klassikers, mit allen Big-Box-Erweiterungen.",
     more: "Grundspiel plus Fluss, Abt, Wirtshäuser & Kathedralen, Händler & Baumeister, Fluggeräte, Depeschen, Fähren, Goldminen, Magier & Hexe, Räuber und Kornkreise – alles einzeln schaltbar, mit eigenen Regeln und eigenem Stapel.",
-    load: () => import("./burg.js?v=3"),
+    load: () => import("./burg.js?v=4"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";

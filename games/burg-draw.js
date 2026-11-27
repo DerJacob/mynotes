@@ -2,7 +2,7 @@
 // Burgen & Wege – Zeichnen: Figuren und das Brett mit Kamera (die Plättchen selbst: burg-art.js).
 // =====================================================================
 import { TILES, rot, featPos, DX8, DY8 } from "./burg-engine.js?v=2";
-import { tileImage, drawTileArt, pumpTiles, shade, disc, star, flier, LAKE_R, rng } from "./burg-art.js?v=1";
+import { tileImage, drawTileArt, pumpTiles, shade, disc, star, flier, LAKE_R, rng } from "./burg-art.js?v=2";
 export { tileImage, drawTileArt, pumpTiles };
 const hubOf = T => T.hub || T.monPos || [0, 0];
 
@@ -216,10 +216,10 @@ export function drawBoard(g, w, h, opts) {
   }
   if (z > 24) {
     g.save(); g.lineWidth = Math.max(1, z * 0.008);
-    g.strokeStyle = "rgba(255,250,230,.22)"; g.beginPath();
+    g.strokeStyle = "rgba(255,250,230,.1)"; g.beginPath();
     for (const L of list) if (L.sc === 1) { const x0 = L.sx - z / 2 + 0.5, y0 = L.sy - z / 2 + 0.5; g.moveTo(x0, y0 + z - 1); g.lineTo(x0, y0); g.lineTo(x0 + z - 1, y0); }
     g.stroke();
-    g.strokeStyle = "rgba(30,20,5,.35)"; g.beginPath();
+    g.strokeStyle = "rgba(30,20,5,.18)"; g.beginPath();
     for (const L of list) if (L.sc === 1) { const x0 = L.sx - z / 2 + 0.5, y0 = L.sy - z / 2 + 0.5; g.moveTo(x0 + z - 1, y0); g.lineTo(x0 + z - 1, y0 + z - 1); g.lineTo(x0, y0 + z - 1); }
     g.stroke(); g.restore();
   }
