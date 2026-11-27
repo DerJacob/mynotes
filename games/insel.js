@@ -5,8 +5,8 @@
 // Spielstand (verschlüsselt im Drive über ctx.save):
 //   { played, wins, saved (laufendes Spiel), maps (eigene Karten), rulesets (eigene Regelwerke), last (letzte Einstellungen) }
 // =====================================================================
-import * as E from "./insel-engine.js?v=1";
-import { drawBoard, boundsOf, fitView, hexAtPoint, nearestVert, nearestEdge, TERRAIN_COLOR, RES_COLOR } from "./insel-draw.js?v=1";
+import * as E from "./insel-engine.js?v=2";
+import { drawBoard, boundsOf, fitView, hexAtPoint, nearestVert, nearestEdge, TERRAIN_COLOR, RES_COLOR } from "./insel-draw.js?v=2";
 
 const BOT_NAMES = ["Anna", "Bruno", "Clara", "Doris", "Emil", "Frieda", "Gustav", "Hanna"];
 const SPEED = { fast: 150, normal: 520, slow: 1000 };
@@ -15,6 +15,8 @@ const PIP = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 
 const uid = () => Math.random().toString(36).slice(2, 10);
 const clone = o => JSON.parse(JSON.stringify(o));
 const PLACE_T = ["forest", "hills", "pasture", "fields", "mountains", "desert", "gold", "random"];
+const landOf = map => map.tiles.filter(E.isLand);
+const DARK_TEXT = ["fields", "desert", "gold", "pasture"];
 
 function defaultCfg() {
   return {
@@ -85,6 +87,11 @@ export function mount(root, ctx) {
     if (R.dice === "deck") out.push("Würfelstapel");
     out.push(R.devCards ? "Entwicklungskarten (" + E.DEV.reduce((s, k) => s + R.deck[k], 0) + ")" : "ohne Entwicklungskarten");
     if (!R.playerTrade) out.push("kein Handel unter Spielern");
+    else if (!R.botOffers) out.push("Bots machen keine Angebote");
+    if (R.ships) out.push("Schiffe" + (R.shipMove ? " (versetzbar)" : ""));
+    if (R.pirate) out.push("Pirat");
+    if (R.islandBonus) out.push("+" + R.islandBonus + " je neuer Insel");
+    if (R.specialBuild !== "auto") out.push(R.specialBuild === "on" ? "Sonder-Bauphase immer" : "ohne Sonder-Bauphase");
     if (R.startBonus) out.push("+" + R.startBonus + " Startrohstoff je Sorte");
     if (R.setupResources !== "second") out.push(R.setupResources === "both" ? "beide Startsiedlungen bringen Ertrag" : "kein Startertrag");
     if (R.bonusVP !== D.bonusVP) out.push("Bonus " + R.bonusVP + " Punkte");
@@ -111,8 +118,8 @@ export function mount(root, ctx) {
     previewMap = E.generateMap({ shape: E.SHAPES[shape] ? shape : "classic", size: c.size || 22 });
   }
   function shuffleCustom() {
-    const tiles = previewMap.tiles.map(t => ({ q: t.q, r: t.r, t: null, n: null }));
-    E.assignTerrain(tiles, E.defaultTerrain(tiles.length));
+    const tiles = previewMap.tiles.map(t => ({ q: t.q, r: t.r, t: E.isLand(t) ? null : "sea", n: null }));
+    E.assignTerrain(tiles, E.defaultTerrain(tiles.filter(E.isLand).length));
     E.assignNumbers(tiles);
     previewMap = { ...previewMap, tiles };
   }
@@ -207,13 +214,15 @@ export function mount(root, ctx) {
       h("optgroup", { label: "Zufallsinseln" }, Object.entries(E.SHAPES).map(([k, s]) => h("option", { value: "shape:" + k, selected: c.map === "shape:" + k }, s.name))),
       rec.maps.length ? h("optgroup", { label: "Eigene Inseln" }, rec.maps.map(m => h("option", { value: "custom:" + m.id, selected: c.map === "custom:" + m.id }, m.name))) : null);
     const isCustom = c.map.startsWith("custom:");
-    const land = previewMap.tiles.length, ports = (previewMap.ports || []).length;
+    const land = landOf(previewMap).length, ports = (previewMap.ports || []).length;
+    const islandCount = E.buildBoard(previewMap).islands;
     const sizeInput = c.map === "shape:random" ? h("label", { class: "is-inline" }, "Felder ",
       h("input", { class: "is-input is-num", type: "number", min: "8", max: "45", value: String(c.size || 22), onchange: e => { c.size = Math.max(8, Math.min(45, +e.target.value || 22)); persist(); newPreview(); show(lobby); } })) : null;
     const mapCard = card("Insel",
       h("div", { class: "is-row" }, mapSel, sizeInput),
       previewCanvas(previewMap, 280),
-      h("div", { class: "is-muted is-small" }, land + " Landfelder · " + ports + " Häfen" + (isCustom ? " · Felder mit „?“ werden beim Start ausgelost" : "")),
+      h("div", { class: "is-muted is-small" }, land + " Landfelder · " + ports + " Häfen" + (islandCount > 1 ? " · " + islandCount + " Inseln" : "") + (isCustom ? " · Felder mit „?“ werden beim Start ausgelost" : "")),
+      islandCount > 1 && !currentRules().ships ? h("div", { class: "is-warn" }, "Mehrere Inseln: Mit den Regeln „Seefahrer“ (oder Schiffen in eigenen Regeln) kommst du hinüber.") : null,
       h("div", { class: "is-row is-wrap" },
         btn("🎲 Neu würfeln", () => { isCustom ? shuffleCustom() : newPreview(); show(lobby); }),
         btn("✏️ Bearbeiten", () => show(() => mapEditor(previewMap, isCustom ? c.map.slice(7) : null))),
@@ -251,14 +260,16 @@ export function mount(root, ctx) {
         li(h("b", null, "Handel: "), "Mit der Bank 4:1, an einem 3:1-Hafen 3:1, an einem Spezialhafen 2:1 – oder frei mit den Mitspielern."),
         li(h("b", null, "Entwicklungskarten: "), "Ritter, Straßenbau, Erfindung, Monopol und Siegpunkte. Eine pro Zug, nicht im Kaufzug."),
         li(h("b", null, "Bonus: "), "Längste Handelsstraße (ab 5 Straßen) und Größte Rittermacht (ab 3 Rittern) bringen je 2 Punkte."),
+        li(h("b", null, "Seefahrer: "), "Mit den Regeln „Seefahrer“ baust du Schiffe (Holz, Wolle) übers Meer zu anderen Inseln. Straßen und Schiffe verbinden sich nur über eigene Siedlungen. Ein offenes Schiff darf pro Zug einmal weiterfahren. Der Pirat sperrt ein Meerfeld und kapert Karten. Jede neue Insel bringt Bonuspunkte."),
+        li(h("b", null, "Ab 5 Spielern: "), "Nach jedem Zug folgt die Sonder-Bauphase – alle anderen dürfen reihum bauen, aber nicht handeln."),
         li(h("b", null, "Eigene Regeln: "), "Unter „Regeln → Anpassen“ lässt sich fast alles ändern – Punkte, Kosten, Kurse, Würfel, Räuber, Kartenstapel. Eigene Inseln baust du im Editor.")),
       h("div", { class: "is-muted is-small" }, "Fan-Nachbau für den privaten Gebrauch, angelehnt an „Die Siedler von Catan“ von Klaus Teuber."));
   }
 
   function startGame() {
     const c = rec.last;
-    if (previewMap.tiles.length < 7) { ctx.toast("Die Insel braucht mindestens 7 Landfelder."); return; }
-    if (previewMap.tiles.length < c.seats.length * 3) { ctx.toast("Die Insel ist für " + c.seats.length + " Spieler zu klein (mindestens " + c.seats.length * 3 + " Landfelder)."); return; }
+    if (landOf(previewMap).length < 7) { ctx.toast("Die Insel braucht mindestens 7 Landfelder."); return; }
+    if (landOf(previewMap).length < c.seats.length * 3) { ctx.toast("Die Insel ist für " + c.seats.length + " Spieler zu klein (mindestens " + c.seats.length * 3 + " Landfelder)."); return; }
     const map = E.resolveMap(previewMap);
     const players = c.seats.map((s, i) => ({ name: (s.name || "").trim() || (s.type === "bot" ? BOT_NAMES[i] : "Spieler " + (i + 1)), color: E.COLORS[s.color].c, bot: s.type === "bot", level: s.level }));
     G = E.newGame({ map, rules: currentRules(), players });
@@ -313,6 +324,7 @@ export function mount(root, ctx) {
           num("3:1-Hafen", () => draft.portGeneric, v => draft.portGeneric = v, 1, 8, "x : 1"),
           num("Spezialhafen", () => draft.portSpecial, v => draft.portSpecial = v, 1, 8, "x : 1"),
           chk("Handel mit Mitspielern", () => draft.playerTrade, v => draft.playerTrade = v),
+          chk("Bots machen Tauschangebote", () => draft.botOffers, v => draft.botOffers = v, "Bots fragen dich in ihrem Zug nach Rohstoffen"),
           num("Bankvorrat je Rohstoff", () => draft.bankSize, v => draft.bankSize = v, 0, 99, "0 = unbegrenzt")),
         sec("Start",
           sel("Startrohstoffe", () => draft.setupResources, v => draft.setupResources = v, [["second", "von der zweiten Siedlung (Original)"], ["both", "von beiden Siedlungen"], ["none", "keine"]]),
@@ -323,6 +335,14 @@ export function mount(root, ctx) {
           ...E.DEV.map(k => num(E.DEV_NAME[k], () => draft.deck[k], v => draft.deck[k] = v, 0, 40, "Anzahl im Stapel")),
           chk("Im Kaufzug spielbar", () => draft.devSameTurn, v => draft.devSameTurn = v),
           num("Karten pro Zug", () => draft.devPerTurn, v => draft.devPerTurn = v, 1, 5)),
+        sec("Seefahrer",
+          chk("Schiffe", () => draft.ships, v => draft.ships = v, "über das Meer zu anderen Inseln"),
+          chk("Schiffe versetzen", () => draft.shipMove, v => draft.shipMove = v, "ein offenes Schiff pro Zug"),
+          chk("Pirat", () => draft.pirate, v => draft.pirate = v, "nur mit Schiffen – sperrt Meerfelder und kapert Karten"),
+          num("Bonus für neue Inseln", () => draft.islandBonus, v => draft.islandBonus = v, 0, 5, "Siegpunkte für die erste Siedlung auf jeder fremden Insel"),
+          num("Schiffe je Spieler", () => draft.pieces.ship, v => draft.pieces.ship = v, 0, 60)),
+        sec("Ablauf",
+          sel("Sonder-Bauphase", () => draft.specialBuild, v => draft.specialBuild = v, [["auto", "ab 5 Spielern (Original)"], ["on", "immer"], ["off", "nie"]], "nach jedem Zug dürfen alle anderen bauen")),
         sec("Figuren je Spieler",
           num("Straßen", () => draft.pieces.road, v => draft.pieces.road = v, 2, 60),
           num("Siedlungen", () => draft.pieces.settlement, v => draft.pieces.settlement = v, 2, 20),
@@ -376,9 +396,10 @@ export function mount(root, ctx) {
     const pal = h("div", { class: "is-ed-side" },
       h("div", { class: "is-ed-h" }, "Landschaft"),
       h("div", { class: "is-tools" },
-        PLACE_T.map(t => tbtn(E.TERRAIN[t].name, { kind: "terrain", t }, { background: TERRAIN_COLOR[t][0], color: ["fields", "desert", "gold", "pasture"].includes(t) ? "#222" : "#fff" },
+        PLACE_T.map(t => tbtn(E.TERRAIN[t].name, { kind: "terrain", t }, { background: TERRAIN_COLOR[t][0], color: DARK_TEXT.includes(t) ? "#222" : "#fff" },
           t === "random" ? "Zufall – wird beim Spielstart ausgelost" : t === "gold" ? "Goldfluss – liefert einen Rohstoff nach Wahl" : null)),
-        tbtn("Meer", { kind: "sea" }, { background: "#2a6f9e", color: "#fff" }, "Feld entfernen")),
+        tbtn("Offenes Meer", { kind: "terrain", t: "sea" }, { background: "#3b86ba", color: "#fff" }, "Befahrbares Meer für Schiffe (zwischen weit entfernten Inseln)"),
+        tbtn("Löschen", { kind: "sea" }, { background: "#1b4f78", color: "#fff" }, "Feld entfernen")),
       h("div", { class: "is-ed-h" }, "Zahl"),
       h("div", { class: "is-tools nums" },
         [2, 3, 4, 5, 6, 8, 9, 10, 11, 12].map(n => tbtn(String(n), { kind: "num", n }, n === 6 || n === 8 ? { color: "#c62828", fontWeight: 800 } : null)),
@@ -392,14 +413,15 @@ export function mount(root, ctx) {
       h("div", { class: "is-row is-wrap" },
         ...["classic", "small", "large", "long", "wide"].map(k => btn(E.SHAPES[k].name.replace(" (5–6 Spieler)", ""), () => setShape(E.shapeFromRows(E.SHAPES[k].rows)), "btn subtle sm")),
         btn("Zufällig", () => setShape(E.randomShape(18 + Math.floor(Math.random() * 12))), "btn subtle sm"),
+        btn("Inselwelt", () => setShape(E.islandsShape()), "btn subtle sm"),
         btn("Leeren", () => { draft.tiles = []; draft.ports = []; changed(); }, "btn subtle sm")),
       h("div", { class: "is-ed-h" }, "Verteilen"),
       h("div", { class: "is-row is-wrap" },
-        btn("Landschaften", () => { E.assignTerrain(draft.tiles, E.defaultTerrain(draft.tiles.length)); fixDesertNums(); changed(); }, "btn subtle sm"),
+        btn("Landschaften", () => { E.assignTerrain(draft.tiles, E.defaultTerrain(landOf(draft).length)); fixDesertNums(); changed(); }, "btn subtle sm"),
         btn("Zahlen", () => { draft.tiles.forEach(t => t.n = null); fixDesertNums(); E.assignNumbers(draft.tiles); changed(); }, "btn subtle sm"),
         btn("Zahlen auf „?“", () => { draft.tiles.forEach(t => t.n = null); changed(); }, "btn subtle sm"),
         btn("Häfen", () => { draft.ports = E.autoPorts(draft.tiles); changed(); }, "btn subtle sm"),
-        btn("Alles", () => { E.assignTerrain(draft.tiles, E.defaultTerrain(draft.tiles.length)); draft.tiles.forEach(t => t.n = null); fixDesertNums(); E.assignNumbers(draft.tiles); draft.ports = E.autoPorts(draft.tiles); changed(); }, "btn subtle sm")),
+        btn("Alles", () => { E.assignTerrain(draft.tiles, E.defaultTerrain(landOf(draft).length)); draft.tiles.forEach(t => t.n = null); fixDesertNums(); E.assignNumbers(draft.tiles); draft.ports = E.autoPorts(draft.tiles); changed(); }, "btn subtle sm")),
       info);
 
     function fixDesertNums() { for (const t of draft.tiles) if (t.t === "desert") t.n = null; }
@@ -415,16 +437,17 @@ export function mount(root, ctx) {
     }
     function changed() { prunePorts(); dirty = true; drawInfo(); }
     function drawInfo() {
-      const n = draft.tiles.length, cnt = {};
+      const n = landOf(draft).length, cnt = {};
       for (const t of draft.tiles) cnt[t.t] = (cnt[t.t] || 0) + 1;
       const b = E.buildBoard(draft);
       let red = 0;
       for (const hx of b.hexes) if (hx.n === 6 || hx.n === 8) for (const [a, c2] of E.NB) { const o = b.hexAt.get((hx.q + a) + "," + (hx.r + c2)); if (o && (o.n === 6 || o.n === 8)) red++; }
-      const missing = draft.tiles.filter(t => t.t !== "desert" && !t.n).length;
+      const missing = draft.tiles.filter(t => E.isLand(t) && t.t !== "desert" && !t.n).length;
       info.textContent = "";
       put(info, 
         h("div", null, h("b", null, n), " Landfelder · ", h("b", null, draft.ports.length), " Häfen"),
-        h("div", { class: "is-tags" }, PLACE_T.filter(t => cnt[t]).map(t => h("span", { class: "is-tag", style: { background: TERRAIN_COLOR[t][0], color: ["fields", "desert", "gold", "pasture"].includes(t) ? "#222" : "#fff" } }, E.TERRAIN[t].name + " " + cnt[t]))),
+        h("div", { class: "is-tags" }, [...PLACE_T, "sea"].filter(t => cnt[t]).map(t => h("span", { class: "is-tag", style: { background: t === "sea" ? "#3b86ba" : TERRAIN_COLOR[t][0], color: DARK_TEXT.includes(t) ? "#222" : "#fff" } }, E.TERRAIN[t].name + " " + cnt[t]))),
+        b.islands > 1 ? h("div", { class: "is-muted is-small" }, b.islands + " Inseln – zum Hinüberfahren braucht es Schiffe (Regeln „Seefahrer“).") : null,
         missing ? h("div", { class: "is-muted is-small" }, missing + " Zahlen werden beim Start ausgelost.") : null,
         red ? h("div", { class: "is-warn" }, "Rote Zahlen (6/8) liegen nebeneinander.") : null,
         n < 7 ? h("div", { class: "is-warn" }, "Mindestens 7 Landfelder nötig.") : null,
@@ -450,12 +473,12 @@ export function mount(root, ctx) {
       const k = keyOf(p.q, p.r), idx = draft.tiles.findIndex(t => keyOf(t.q, t.r) === k);
       if (erase || tool.kind === "sea") { if (idx >= 0) { draft.tiles.splice(idx, 1); changed(); } return; }
       if (tool.kind === "terrain") {
-        if (idx >= 0) { if (draft.tiles[idx].t === tool.t) return; draft.tiles[idx].t = tool.t; if (tool.t === "desert") draft.tiles[idx].n = null; }
+        if (idx >= 0) { if (draft.tiles[idx].t === tool.t) return; draft.tiles[idx].t = tool.t; if (tool.t === "desert" || tool.t === "sea") draft.tiles[idx].n = null; }
         else draft.tiles.push({ q: p.q, r: p.r, t: tool.t, n: null });
         changed();
       } else if (tool.kind === "num" && idx >= 0) {
         const t = draft.tiles[idx];
-        if (t.t === "desert") { ctx.toast("Die Wüste bekommt keine Zahl."); return; }
+        if (t.t === "desert" || t.t === "sea") { ctx.toast(t.t === "sea" ? "Meer bekommt keine Zahl." : "Die Wüste bekommt keine Zahl."); return; }
         t.n = t.n === tool.n ? null : tool.n; changed();
       }
     }
@@ -508,7 +531,7 @@ export function mount(root, ctx) {
 
     const nameIn = h("input", { class: "is-input", value: draft.name, maxlength: "30", "aria-label": "Name der Insel", oninput: e => { draft.name = e.target.value; } });
     const save = asNew => {
-      if (draft.tiles.length < 7) { ctx.toast("Die Insel braucht mindestens 7 Landfelder."); return; }
+      if (landOf(draft).length < 7) { ctx.toast("Die Insel braucht mindestens 7 Landfelder."); return; }
       prunePorts();
       const data = { name: draft.name.trim() || "Meine Insel", tiles: draft.tiles.map(t => ({ q: t.q, r: t.r, t: t.t, n: t.n || null })), ports: draft.ports, t: Date.now() };
       let mid = existing && !asNew ? existing.id : uid();
@@ -541,7 +564,7 @@ export function mount(root, ctx) {
   // ===================================================================
   function gameScreen() {
     const b = E.getBoard(G);
-    let mode = null, hover = null, botTimer = null, raf = 0, dirty = true, vw = null;
+    let mode = null, moveFrom = null, freeMode = "road", hover = null, botTimer = null, raf = 0, dirty = true, vw = null;
     let lastHuman = G.players.findIndex(p => !p.bot);
     let seenLog = G.log.length, seenSteal = G.lastSteal, toastTimer = null, modalKey = null, userModal = null;
     let countedOver = false;
@@ -566,8 +589,12 @@ export function mount(root, ctx) {
         btn("Regeln", () => openUser("rules"), "btn ghost sm")));
     wrap.appendChild(h("div", { class: "is-game" }, top, h("div", { class: "is-gmain" }, boardEl, side)));
 
-    const me = () => G.cur;
-    const isHumanTurn = () => !G.players[G.cur].bot && !["discard", "gold", "over"].includes(G.phase);
+    const me = () => E.activePlayer(G);
+    const isHumanTurn = () => !G.players[me()].bot && !["discard", "gold", "over", "offer"].includes(G.phase);
+    const freeKind = () => {
+      if (freeMode === "ship" && E.shipSpots(G, me()).length) return "ship";
+      return E.roadSpots(G, me()).length ? "road" : "ship";
+    };
     function viewer() {
       const hum = E.actors(G).filter(i => !G.players[i].bot);
       if (hum.length) lastHuman = hum.includes(G.cur) ? G.cur : hum[0];
@@ -580,12 +607,15 @@ export function mount(root, ctx) {
       const p = G.players[me()], R = G.rules;
       switch (G.phase) {
         case "setup": return G.setup.need === "settlement" ? { verts: E.settlementSpots(G, me(), true) } : { edges: E.roadSpots(G, me()) };
-        case "robber": return { hexes: E.robberSpots(G) };
-        case "roadBuilding": return { edges: E.roadSpots(G, me()) };
-        case "main":
+        case "robber": return { hexes: R.robber ? E.robberSpots(G) : [], seas: E.pirateSpots(G) };
+        case "roadBuilding": return freeKind() === "ship" ? { edges: E.shipSpots(G, me()), ship: true } : { edges: E.roadSpots(G, me()) };
+        case "main": case "special":
           if (mode === "road" && E.canAfford(p, R.costs.road)) return { edges: E.roadSpots(G, me()) };
+          if (mode === "ship" && E.canAfford(p, R.costs.ship)) return { edges: E.shipSpots(G, me()), ship: true };
           if (mode === "settlement" && E.canAfford(p, R.costs.settlement)) return { verts: E.settlementSpots(G, me(), false) };
           if (mode === "city" && E.canAfford(p, R.costs.city)) return { verts: E.citySpots(G, me()), city: true };
+          if (mode === "move" && G.phase === "main") return { edges: E.movableShips(G, me()), pick: true };
+          if (mode === "move2" && G.phase === "main" && moveFrom != null) return { edges: E.shipSpots(G, me(), moveFrom), ship: true, from: moveFrom };
       }
       return null;
     }
@@ -593,7 +623,11 @@ export function mount(root, ctx) {
       if (!vw) return null;
       if (t.verts) { const v = nearestVert(b, vw, x, y, t.verts); return v == null ? null : { kind: "vert", i: v }; }
       if (t.edges) { const e = nearestEdge(b, vw, x, y, t.edges); return e == null ? null : { kind: "edge", i: e }; }
-      if (t.hexes) { const p = hexAtPoint(vw, x, y), hx = b.hexAt.get(p.q + "," + p.r); return hx && t.hexes.includes(hx.i) ? { kind: "hex", i: hx.i } : null; }
+      if (t.hexes || t.seas) {
+        const p = hexAtPoint(vw, x, y), k = p.q + "," + p.r, hx = b.hexAt.get(k), sx = b.seaAt.get(k);
+        if (hx && t.hexes && t.hexes.includes(hx.i)) return { kind: "hex", i: hx.i };
+        if (sx && t.seas && t.seas.includes(sx.i)) return { kind: "sea", i: sx.i };
+      }
       return null;
     }
     const pos = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
@@ -609,9 +643,12 @@ export function mount(root, ctx) {
       if (!hit) return;
       let a = null;
       if (G.phase === "setup") a = hit.kind === "vert" ? { type: "setupSettlement", v: hit.i } : { type: "setupRoad", e: hit.i };
-      else if (G.phase === "robber") a = { type: "robber", hex: hit.i };
-      else if (G.phase === "roadBuilding") a = { type: "road", e: hit.i };
+      else if (G.phase === "robber") a = hit.kind === "sea" ? { type: "robber", pirate: hit.i } : { type: "robber", hex: hit.i };
+      else if (G.phase === "roadBuilding") a = { type: freeKind(), e: hit.i };
       else if (mode === "road") a = { type: "road", e: hit.i };
+      else if (mode === "ship") a = { type: "ship", e: hit.i };
+      else if (mode === "move") { moveFrom = hit.i; mode = "move2"; hover = null; render(); return; }
+      else if (mode === "move2") a = { type: "moveShip", from: moveFrom, to: hit.i };
       else if (mode === "settlement") a = { type: "settlement", v: hit.i };
       else if (mode === "city") a = { type: "city", v: hit.i };
       if (a) doAct(a);
@@ -624,10 +661,11 @@ export function mount(root, ctx) {
       return true;
     }
     function after() {
-      if (mode && G.phase === "main") {
+      if (mode && (G.phase === "main" || G.phase === "special") && isHumanTurn()) {
         const t = targets();
         if (!t || !(t.verts || t.edges || []).length) mode = null;
-      } else if (G.phase !== "main") mode = null;
+      } else mode = null;
+      if (mode !== "move2") moveFrom = null;
       hover = null;
       // Neue Ereignisse als Hinweis
       const v = viewer();
@@ -638,7 +676,7 @@ export function mount(root, ctx) {
         else if (s.to === v) toast("Du raubst " + G.players[s.from].name + " 1 " + E.RES_NAME[s.r] + ".", true);
       } else if (G.log.length !== seenLog) {
         const last = G.log[G.log.length - 1];
-        if (last && (G.players[G.cur].bot || /Längste|Rittermacht|gewinnt|Bank hat/.test(last.text))) toast(last.text);
+        if (last && (G.players[me()].bot || G.players[G.cur].bot || /Längste|Rittermacht|gewinnt|Bank hat|neue Insel/.test(last.text))) toast(last.text);
       }
       seenLog = G.log.length;
       if (G.phase === "over" && !countedOver) {
@@ -657,7 +695,7 @@ export function mount(root, ctx) {
       if (botTimer || destroyed || G.phase === "over") return;
       const bots = E.actors(G).filter(i => G.players[i].bot);
       if (!bots.length) return;
-      const quick = G.phase === "discard" || G.phase === "gold";
+      const quick = G.phase === "discard" || G.phase === "gold" || G.phase === "offer";
       botTimer = setTimeout(() => {
         botTimer = null;
         if (destroyed || !canvas.isConnected) return;
@@ -696,7 +734,7 @@ export function mount(root, ctx) {
       dirty = false;
       vw = fitView(boundsOf([...b.hexes, ...b.sea]), w, hh, 6);
       const g = canvas.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      drawBoard(g, b, vw, w, hh, { G, rules: G.rules, hl: tg, hover, t, ghostColor: G.players[G.cur].color });
+      drawBoard(g, b, vw, w, hh, { G, rules: G.rules, hl: tg, hover, t, ghostColor: G.players[me()].color });
     };
     raf = requestAnimationFrame(loop);
     cleanups.push(() => cancelAnimationFrame(raf));
@@ -704,10 +742,11 @@ export function mount(root, ctx) {
     // ---------- Tastatur ----------
     const onKey = e => {
       if (destroyed || ctx.blocked() || /INPUT|SELECT|TEXTAREA/.test((e.target && e.target.tagName) || "")) return;
-      if (e.key === "Escape") { if (userModal) { closeUser(); e.preventDefault(); } else if (mode) { mode = null; dirty = true; render(); } return; }
+      if (e.key === "Escape") { if (userModal) { closeUser(); e.preventDefault(); } else if (mode) { mode = null; moveFrom = null; dirty = true; render(); } return; }
       if (!isHumanTurn() || modalKey) return;
       if ((e.key === "r" || e.key === "R" || e.key === " ") && G.phase === "roll") { e.preventDefault(); doAct({ type: "roll" }); }
       else if ((e.key === "e" || e.key === "E") && G.phase === "main") { e.preventDefault(); doAct({ type: "end" }); }
+      else if ((e.key === "e" || e.key === "E") && G.phase === "special") { e.preventDefault(); doAct({ type: "sbDone" }); }
     };
     window.addEventListener("keydown", onKey);
     cleanups.push(() => window.removeEventListener("keydown", onKey));
@@ -715,7 +754,7 @@ export function mount(root, ctx) {
     // ---------- Seitenleiste ----------
     function render() {
       dirty = true;
-      const v = viewer(), R = G.rules, cur = G.players[G.cur];
+      const v = viewer(), R = G.rules, cur = G.players[me()];
       // Banner
       const round = G.phase === "setup" ? "Gründung" : "Runde " + (G.round + 1);
       banner.textContent = "";
@@ -727,17 +766,19 @@ export function mount(root, ctx) {
       playersEl.textContent = "";
       G.players.forEach((p, i) => {
         const c2 = E.counts(G, i), vis = E.vp(G, i, false), hid = E.vp(G, i, true) - vis;
-        playersEl.appendChild(h("div", { class: "is-pl" + (i === G.cur ? " cur" : "") },
+        playersEl.appendChild(h("div", { class: "is-pl" + (i === me() ? " cur" : "") },
           h("span", { class: "is-dot big", style: { background: p.color } }),
           h("div", { class: "is-pl-main" },
             h("div", { class: "is-pl-name" }, p.name, p.bot ? h("small", null, p.level === "easy" ? " Bot leicht" : " Bot") : null,
               G.longest && G.longest.p === i ? h("span", { class: "is-badge", title: "Längste Handelsstraße" }, "🛣️") : null,
-              G.army && G.army.p === i ? h("span", { class: "is-badge", title: "Größte Rittermacht" }, "🛡️") : null),
+              G.army && G.army.p === i ? h("span", { class: "is-badge", title: "Größte Rittermacht" }, "🛡️") : null,
+              G.islandVP && G.islandVP[i] ? h("span", { class: "is-badge", title: "Bonus für neue Inseln" }, "🏝️+" + G.islandVP[i]) : null),
             h("div", { class: "is-pl-stats" },
               h("span", { title: "Rohstoffkarten" }, "🂠 " + E.handSize(p)),
               h("span", { title: "Entwicklungskarten" }, "📜 " + p.dev.length),
               h("span", { title: "Ausgespielte Ritter" }, "⚔️ " + p.knights),
-              h("span", { title: "Längste eigene Straße" }, "🛣 " + ((G.roadLens && G.roadLens[i]) || 0)),
+              h("span", { title: "Längste eigene Handelsstraße" }, "🛣 " + ((G.roadLens && G.roadLens[i]) || 0)),
+              R.ships ? h("span", { title: "Schiffe" }, "⛵ " + c2.ships) : null,
               h("span", { title: "Siedlungen / Städte" }, "🏠 " + c2.settlements + "/" + c2.cities))),
           h("div", { class: "is-vp", title: "Siegpunkte (von " + R.vpToWin + ")" }, String(vis), i === v && hid ? h("small", null, "+" + hid) : null)));
       });
@@ -773,7 +814,7 @@ export function mount(root, ctx) {
     }
     function die(n) { return h("span", { class: "is-die" }, Array.from({ length: 9 }, (_, i) => h("i", { class: PIP[n].includes(i) ? "on" : "" }))); }
     function phaseText() {
-      const cur = G.players[G.cur], hum = !cur.bot, R = G.rules;
+      const cur = G.players[me()], hum = !cur.bot, R = G.rules;
       switch (G.phase) {
         case "setup": {
           const second = G.setup.step >= G.players.length;
@@ -782,12 +823,21 @@ export function mount(root, ctx) {
         case "roll": return hum ? "würfeln (Taste R)" : "würfelt …";
         case "discard": return "7! Wer mehr als " + R.discardLimit + " Karten hat, gibt die Hälfte ab";
         case "gold": return "Goldfluss: Rohstoffe wählen";
-        case "robber": return hum ? "versetze den Räuber – klicke auf ein Feld" : "versetzt den Räuber";
+        case "robber":
+          if (!hum) return "versetzt " + (R.pirate ? "Räuber oder Pirat" : "den Räuber");
+          return R.pirate ? (R.robber ? "versetze den Räuber (Landfeld) oder den Piraten (Meerfeld)" : "versetze den Piraten – klicke auf ein Meerfeld") : "versetze den Räuber – klicke auf ein Feld";
         case "steal": return hum ? "wähle, wen du beraubst" : "raubt …";
-        case "roadBuilding": return hum ? "Straßenbau: noch " + G.freeRoads + " kostenlose Straße(n)" : "baut Straßen";
+        case "roadBuilding": return hum ? "Straßenbau: noch " + G.freeRoads + " kostenlos" + (R.ships ? " – Straße oder Schiff" : "") : "baut Straßen";
+        case "offer": return G.offer ? "bietet " + (!G.players[G.offer.to].bot && G.players.filter(x => !x.bot).length === 1 ? "dir" : G.players[G.offer.to].name) + " einen Tausch an" : "";
+        case "special":
+          if (!hum) return "Sonder-Bauphase: baut …";
+          if (mode) return "Sonder-Bauphase – Platz wählen (Esc = abbrechen)";
+          return "Sonder-Bauphase: du darfst bauen, aber nicht handeln (Taste E = fertig)";
         case "main":
           if (!hum) return "ist am Zug …";
-          if (mode) return "Platz für " + (mode === "road" ? "die Straße" : mode === "settlement" ? "die Siedlung" : "die Stadt") + " wählen (Esc = abbrechen)";
+          if (mode === "move") return "welches Schiff soll fahren? (Esc = abbrechen)";
+          if (mode === "move2") return "wohin soll das Schiff fahren? (Esc = abbrechen)";
+          if (mode) return "Platz für " + ({ road: "die Straße", ship: "das Schiff", settlement: "die Siedlung", city: "die Stadt" }[mode]) + " wählen (Esc = abbrechen)";
           return "bauen, handeln oder Zug beenden (Taste E)";
         case "over": return G.players[G.winner].name + " hat gewonnen!";
       }
@@ -808,8 +858,17 @@ export function mount(root, ctx) {
         if (E.playableDev(G, me()).length) actionsEl.appendChild(h("div", { class: "is-muted is-small" }, "Du kannst vor dem Würfeln eine Entwicklungskarte ausspielen."));
         return;
       }
-      if (G.phase === "roadBuilding") { actionsEl.appendChild(btn("Straßenbau beenden", () => doAct({ type: "endRoads" }))); return; }
-      if (G.phase !== "main") { actionsEl.appendChild(h("div", { class: "is-wait" }, phaseText())); return; }
+      if (G.phase === "roadBuilding") {
+        if (R.ships) {
+          const k = freeKind();
+          put(actionsEl, h("div", { class: "is-row" },
+            btn("Straße", () => { freeMode = "road"; render(); }, k === "road" ? "btn" : "btn ghost", { disabled: !E.roadSpots(G, me()).length }),
+            btn("⛵ Schiff", () => { freeMode = "ship"; render(); }, k === "ship" ? "btn" : "btn ghost", { disabled: !E.shipSpots(G, me()).length })));
+        }
+        actionsEl.appendChild(btn("Straßenbau beenden", () => doAct({ type: "endRoads" })));
+        return;
+      }
+      if (G.phase !== "main" && G.phase !== "special") { actionsEl.appendChild(h("div", { class: "is-wait" }, phaseText())); return; }
       const left = E.piecesLeft(G, me());
       const bb = (key, label, spots, leftN) => {
         const can = E.canAfford(p, R.costs[key]) && spots > 0 && leftN > 0;
@@ -818,15 +877,21 @@ export function mount(root, ctx) {
           onclick: () => { mode = mode === key ? null : key; render(); } },
           h("span", { class: "is-build-n" }, label, h("small", null, " (" + leftN + ")")), costRow(R.costs[key]));
       };
+      const special = G.phase === "special";
+      if (special) actionsEl.appendChild(h("div", { class: "is-muted is-small" }, "Sonder-Bauphase: Bauen und Karten kaufen ist erlaubt – Handeln und Ausspielen nicht."));
+      const movable = !special && R.ships ? E.movableShips(G, me()) : [];
       put(actionsEl, h("div", { class: "is-builds" },
         bb("road", "Straße", E.roadSpots(G, me()).length, left.road),
+        R.ships ? bb("ship", "Schiff", E.shipSpots(G, me()).length, left.ship) : null,
         bb("settlement", "Siedlung", E.settlementSpots(G, me(), false).length, left.settlement),
         bb("city", "Stadt", E.citySpots(G, me()).length, left.city),
         R.devCards ? h("button", { class: "is-build", type: "button", disabled: !E.canAfford(p, R.costs.dev) || !G.deck.length, onclick: () => {
           if (doAct({ type: "buyDev" })) { const d = G.lastDev; if (d && d.p === me()) toast("Gekauft: " + E.DEV_NAME[d.t] + (d.t === "vp" ? " (+1 Punkt, verdeckt)" : ""), true); }
         } }, h("span", { class: "is-build-n" }, "Entwicklung", h("small", null, " (" + G.deck.length + ")")), costRow(R.costs.dev)) : null),
+        special ? h("div", { class: "is-row is-wrap" }, btn("Fertig", () => doAct({ type: "sbDone" }), "btn")) :
         h("div", { class: "is-row is-wrap" },
           btn("⇄ Handeln", () => openUser("trade"), "btn ghost"),
+          movable.length ? btn("⛵ Schiff versetzen", () => { mode = mode === "move" || mode === "move2" ? null : "move"; moveFrom = null; render(); }, mode === "move" || mode === "move2" ? "btn" : "btn ghost") : null,
           btn("Zug beenden", () => doAct({ type: "end" }), "btn")));
     }
     function playDev(t) {
@@ -844,6 +909,7 @@ export function mount(root, ctx) {
       else if (G.phase === "discard" && humPend.length) { key = "discard:" + humPend[0]; build = box => pickModal(box, humPend[0], "discard"); }
       else if (G.phase === "gold" && humPend.length) { key = "gold:" + humPend[0]; build = box => pickModal(box, humPend[0], "gold"); }
       else if (G.phase === "steal" && !G.players[G.cur].bot) { key = "steal"; build = stealModal; }
+      else if (G.phase === "offer" && G.offer && !G.players[G.offer.to].bot) { key = "offer:" + G.turn + ":" + G.offersMade; build = offerModal; }
       else if (userModal) {
         const okMain = G.phase === "main" && isHumanTurn();
         if (userModal === "costs" || userModal === "rules") { key = userModal; build = userModal === "costs" ? costsModal : rulesModal; }
@@ -889,9 +955,23 @@ export function mount(root, ctx) {
       put(box, resPicker(val, r => kind === "discard" ? p.res[r] : (G.bank ? G.bank[r] : 99), upd, r => kind === "discard" ? "von " + p.res[r] : null), status, h("div", { class: "is-row is-end" }, ok));
       upd();
     }
+    function offerModal(box) {
+      const o = G.offer, from = G.players[o.from], to = G.players[o.to];
+      const can = E.RES.every(r => (o.get[r] || 0) <= to.res[r]);
+      mHead(box, from.name + " bietet " + (G.players.filter(x => !x.bot).length > 1 ? to.name : "dir") + " einen Tausch an");
+      put(box,
+        h("div", { class: "is-offerbox" },
+          h("div", null, h("div", { class: "is-sub" }, "Du bekommst"), h("div", { class: "is-cost big" }, E.RES.filter(r => o.give[r]).map(r => resChip(r, o.give[r])))),
+          h("div", { class: "is-arrow" }, "⇄"),
+          h("div", null, h("div", { class: "is-sub" }, "Du gibst"), h("div", { class: "is-cost big" }, E.RES.filter(r => o.get[r]).map(r => resChip(r, o.get[r]))))),
+        !can ? h("div", { class: "is-warn" }, "Dafür fehlen dir Karten.") : null,
+        h("div", { class: "is-row is-end" },
+          btn("Ablehnen", () => { if (doAct({ type: "respond", accept: false })) { modalKey = null; syncModal(); } }),
+          btn("Annehmen", () => { if (doAct({ type: "respond", accept: true })) { modalKey = null; syncModal(); } }, "btn", { disabled: !can })));
+    }
     function stealModal(box) {
       mHead(box, "Wen beraubst du?", "Du ziehst eine zufällige Rohstoffkarte.");
-      box.appendChild(h("div", { class: "is-col" }, E.stealTargets(G, G.robber).map(i => h("button", { class: "btn ghost is-wide", type: "button", onclick: () => { if (doAct({ type: "steal", target: i })) { modalKey = null; syncModal(); } } },
+      box.appendChild(h("div", { class: "is-col" }, E.currentStealTargets(G).map(i => h("button", { class: "btn ghost is-wide", type: "button", onclick: () => { if (doAct({ type: "steal", target: i })) { modalKey = null; syncModal(); } } },
         h("span", { class: "is-dot", style: { background: G.players[i].color } }), " " + G.players[i].name + " – " + E.handSize(G.players[i]) + " Karten"))));
     }
     function devModal(box, t) {
@@ -964,8 +1044,8 @@ export function mount(root, ctx) {
     function costsModal(box) {
       const R = G.rules;
       mHead(box, "Baukosten");
-      put(box, h("div", { class: "is-col" }, Object.keys(R.costs).filter(k => k !== "dev" || R.devCards).map(k => h("div", { class: "is-costline" }, h("b", null, E.BUILD_NAME[k]), costRow(R.costs[k]),
-        h("span", { class: "is-muted is-small" }, k === "settlement" ? "1 Punkt" : k === "city" ? "2 Punkte" : k === "dev" ? "zufällige Karte" : "")))),
+      put(box, h("div", { class: "is-col" }, Object.keys(R.costs).filter(k => (k !== "dev" || R.devCards) && (k !== "ship" || R.ships)).map(k => h("div", { class: "is-costline" }, h("b", null, E.BUILD_NAME[k]), costRow(R.costs[k]),
+        h("span", { class: "is-muted is-small" }, k === "settlement" ? "1 Punkt" : k === "city" ? "2 Punkte" : k === "dev" ? "zufällige Karte" : k === "ship" ? "fährt übers Meer" : "")))),
         h("div", { class: "is-muted is-small" }, "Entwicklungskarten: " + E.DEV.filter(k => R.deck[k]).map(k => E.DEV_NAME[k] + " (" + R.deck[k] + ")").join(", ")),
         h("div", { class: "is-row is-end" }, closeBtn()));
     }

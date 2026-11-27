@@ -506,3 +506,6 @@ select.is-input { padding-right: 6px; }
   .is-rcards { gap: 3px; }
 }
 .game-wrap:has(> .game-stage > .is) { max-width: 1360px; }
+.is-offerbox { display: flex; align-items: center; justify-content: center; gap: 18px; padding: 10px 0; }
+.is-offerbox .is-cost.big .is-rchip { min-width: 40px; height: 32px; font-size: .95rem; }
+.is-arrow { font-size: 1.6rem; color: var(--muted); }

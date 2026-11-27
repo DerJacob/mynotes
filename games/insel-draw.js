@@ -2,7 +2,7 @@
 // Inselsiedler – Zeichnen des Spielbretts (Canvas). Alles selbst gezeichnet, keine Bilder.
 // Wird vom Spiel, der Vorschau und dem Karteneditor benutzt.
 // =====================================================================
-import { TERRAIN, RES, RES_NAME, hexXY, vertXY, SQ3, pips, rng } from "./insel-engine.js?v=1";
+import { TERRAIN, RES, RES_NAME, hexXY, vertXY, SQ3, pips, rng } from "./insel-engine.js?v=2";
 
 export const TERRAIN_COLOR = {
   forest: ["#3f8f3a", "#24622a"], hills: ["#d07a45", "#a4512a"], pasture: ["#9ccc58", "#6fa23a"],
@@ -209,6 +209,25 @@ function roadLine(g, x1, y1, x2, y2, s, color, ghost) {
   g.restore();
 }
 
+function boat(g, x, y, s, color, opts = {}) {
+  const k = s * (opts.big ? 0.22 : 0.17);
+  g.save();
+  if (opts.ghost) g.globalAlpha = 0.6;
+  g.lineJoin = "round";
+  g.fillStyle = "rgba(0,0,0,.3)"; g.beginPath(); g.ellipse(x + 1, y + k * 0.85, k * 1.3, k * 0.3, 0, 0, Math.PI * 2); g.fill();
+  // Rumpf
+  g.fillStyle = color; g.strokeStyle = shade(color === "#111" ? "#666666" : color, 0.4); g.lineWidth = Math.max(1.2, s * 0.025);
+  g.beginPath(); g.moveTo(x - k * 1.4, y); g.lineTo(x + k * 1.4, y); g.lineTo(x + k * 0.9, y + k * 0.75); g.lineTo(x - k * 0.9, y + k * 0.75); g.closePath(); g.fill(); g.stroke();
+  // Mast und Segel
+  g.strokeStyle = "#5a3b1e"; g.lineWidth = Math.max(1, s * 0.02);
+  g.beginPath(); g.moveTo(x, y); g.lineTo(x, y - k * 1.9); g.stroke();
+  g.fillStyle = opts.sail || "#f6f1e4"; g.strokeStyle = "rgba(0,0,0,.35)"; g.lineWidth = 1;
+  g.beginPath(); g.moveTo(x + k * 0.1, y - k * 1.8); g.lineTo(x + k * 1.05, y - k * 0.2); g.lineTo(x + k * 0.1, y - k * 0.2); g.closePath(); g.fill(); g.stroke();
+  if (opts.flag) { g.fillStyle = opts.flag; g.fillRect(x - k * 0.6, y - k * 1.9, k * 0.6, k * 0.35); }
+  if (opts.skull) { g.fillStyle = "#fff"; g.beginPath(); g.arc(x + k * 0.45, y - k * 0.75, k * 0.18, 0, Math.PI * 2); g.fill(); }
+  g.restore();
+}
+
 export function portLabel(type, R) {
   if (type === "any") return (R ? R.portGeneric : 3) + ":1";
   return (R ? R.portSpecial : 2) + ":1";
@@ -233,6 +252,13 @@ export function drawBoard(g, b, vw, w, h, opts = {}) {
   if (opts.grid) {
     g.strokeStyle = "rgba(255,255,255,.14)"; g.lineWidth = 1;
     for (const p of opts.grid) { const [x, y] = toScreen(vw, ...hexXY(p.q, p.r)); hexPath(g, x, y, s * 0.97); g.stroke(); }
+  }
+  // Offenes Meer (aus der Karte) etwas heller
+  for (const sx of b.sea) {
+    if (!sx.explicit) continue;
+    const [x, y] = toScreen(vw, ...hexXY(sx.q, sx.r));
+    g.fillStyle = "rgba(255,255,255,.07)"; hexPath(g, x, y, s * 0.97); g.fill();
+    g.strokeStyle = "rgba(255,255,255,.16)"; g.lineWidth = 1; g.stroke();
   }
   // Küstensaum
   for (const hx of b.hexes) {
@@ -286,6 +312,12 @@ export function drawBoard(g, b, vw, w, h, opts = {}) {
     g.strokeStyle = hov ? "#fff" : "rgba(255,255,255," + (0.35 + 0.4 * pulse) + ")"; g.lineWidth = hov ? 4 : 2.5;
     hexPath(g, x, y, s * 0.86); g.stroke();
   }
+  if (opts.hl && opts.hl.seas) for (const i of opts.hl.seas) {
+    const sx = b.sea[i], [x, y] = toScreen(vw, ...hexXY(sx.q, sx.r));
+    const hov = opts.hover && opts.hover.kind === "sea" && opts.hover.i === i;
+    g.strokeStyle = hov ? "#fff" : "rgba(180,220,255," + (0.18 + 0.25 * pulse) + ")"; g.lineWidth = hov ? 3.5 : 1.5;
+    hexPath(g, x, y, s * 0.86); g.stroke();
+  }
   if (opts.hoverHex) {
     const [x, y] = toScreen(vw, ...hexXY(opts.hoverHex.q, opts.hoverHex.r));
     g.strokeStyle = "#fff"; g.lineWidth = 2.5; hexPath(g, x, y, s * 0.95); g.stroke();
@@ -298,14 +330,30 @@ export function drawBoard(g, b, vw, w, h, opts = {}) {
       const [x1, y1] = toScreen(vw, ...vertXY(b.verts[E.a])), [x2, y2] = toScreen(vw, ...vertXY(b.verts[E.b]));
       roadLine(g, x1, y1, x2, y2, s, P[p].color);
     }
-    // Mögliche Straßen
+    // Schiffe
+    for (const [e, p] of Object.entries(G.ships || {})) {
+      if (opts.hl && opts.hl.from === +e) continue;
+      const E = b.edges[e];
+      const [x1, y1] = toScreen(vw, ...vertXY(b.verts[E.a])), [x2, y2] = toScreen(vw, ...vertXY(b.verts[E.b]));
+      boat(g, (x1 + x2) / 2, (y1 + y2) / 2, s, P[p].color);
+    }
+    if (opts.hl && opts.hl.from != null) {
+      const E = b.edges[opts.hl.from];
+      const [x1, y1] = toScreen(vw, ...vertXY(b.verts[E.a])), [x2, y2] = toScreen(vw, ...vertXY(b.verts[E.b]));
+      boat(g, (x1 + x2) / 2, (y1 + y2) / 2, s, P[G.cur].color, { ghost: true });
+    }
+    // Mögliche Straßen / Schiffe
     if (opts.hl && opts.hl.edges) for (const e of opts.hl.edges) {
       const E = b.edges[e];
       const [x1, y1] = toScreen(vw, ...vertXY(b.verts[E.a])), [x2, y2] = toScreen(vw, ...vertXY(b.verts[E.b]));
       const hov = opts.hover && opts.hover.kind === "edge" && opts.hover.i === e;
-      if (hov) roadLine(g, x1, y1, x2, y2, s, opts.ghostColor || "#fff", true);
+      if (opts.hl.pick) {
+        g.save(); g.strokeStyle = hov ? "#fff" : "rgba(255,255,255," + (0.4 + 0.5 * pulse) + ")"; g.lineWidth = hov ? 3.5 : 2;
+        g.beginPath(); g.arc((x1 + x2) / 2, (y1 + y2) / 2 - s * 0.05, s * 0.3, 0, Math.PI * 2); g.stroke(); g.restore();
+      } else if (hov && opts.hl.ship) boat(g, (x1 + x2) / 2, (y1 + y2) / 2, s, opts.ghostColor || "#fff", { ghost: true });
+      else if (hov) roadLine(g, x1, y1, x2, y2, s, opts.ghostColor || "#fff", true);
       else {
-        g.save(); g.strokeStyle = "rgba(255,255,255," + (0.45 + 0.45 * pulse) + ")"; g.lineWidth = Math.max(3, s * 0.09); g.lineCap = "round"; g.setLineDash([s * 0.08, s * 0.08]);
+        g.save(); g.strokeStyle = (opts.hl.ship ? "rgba(170,225,255," : "rgba(255,255,255,") + (0.45 + 0.45 * pulse) + ")"; g.lineWidth = Math.max(3, s * 0.09); g.lineCap = "round"; g.setLineDash([s * 0.08, s * 0.08]);
         g.beginPath(); g.moveTo(x1 + (x2 - x1) * 0.2, y1 + (y2 - y1) * 0.2); g.lineTo(x2 - (x2 - x1) * 0.2, y2 - (y2 - y1) * 0.2); g.stroke(); g.restore();
       }
     }
@@ -327,6 +375,10 @@ export function drawBoard(g, b, vw, w, h, opts = {}) {
     if (G.robber >= 0 && b.hexes[G.robber]) {
       const hx = b.hexes[G.robber], [x, y] = toScreen(vw, ...hexXY(hx.q, hx.r));
       robberFig(g, x - (hx.n ? s * 0.42 : 0), y - (hx.n ? s * 0.05 : 0), s);
+    }
+    if (G.pirate >= 0 && b.sea[G.pirate]) {
+      const sx = b.sea[G.pirate], [x, y] = toScreen(vw, ...hexXY(sx.q, sx.r));
+      boat(g, x, y + s * 0.1, s, "#1d1d22", { big: true, sail: "#2b2b30", skull: true });
     }
   }
 }

@@ -1,9 +1,10 @@
 // =====================================================================
 // Inselsiedler – Regeln, Spielbrett und Bots (ohne Oberfläche).
-// Angelehnt an das Basisspiel „Die Siedler von Catan“ (Klaus Teuber) – alle Regeln lassen sich anpassen.
+// Angelehnt an das Basisspiel „Die Siedler von Catan“ (Klaus Teuber) und die Seefahrer – alle Regeln lassen sich anpassen.
 //
-// Spielbrett: spitze Sechsecke in axialen Koordinaten (q, r). Ecken und Kanten werden aus den Landfeldern
-// berechnet – darum funktioniert jede Kartenform aus dem Editor. Meer = alles, was kein Landfeld ist.
+// Spielbrett: spitze Sechsecke in axialen Koordinaten (q, r). Ecken und Kanten werden aus den Feldern berechnet –
+// darum funktioniert jede Kartenform aus dem Editor. Landfelder stehen in map.tiles; Meer ist ein Ring um das Land
+// plus Felder mit t = "sea" (offenes Meer für Schiffe).
 // Der Spielstand `G` ist reines JSON (wird verschlüsselt im Drive gespeichert); das abgeleitete Brett hängt
 // nicht-aufzählbar an G._b und wird bei Bedarf neu gebaut.
 // =====================================================================
@@ -19,14 +20,15 @@ export const TERRAIN = {
   mountains: { res: "ore",   name: "Gebirge" },
   desert:    { res: null,    name: "Wüste" },
   gold:      { res: "any",   name: "Goldfluss" },
-  random:    { res: null,    name: "Zufall" }       // nur im Editor – wird beim Spielstart ausgelost
+  random:    { res: null,    name: "Zufall" },      // nur im Editor – wird beim Spielstart ausgelost
+  sea:       { res: null,    name: "Offenes Meer" } // nur im Editor/Karte – kein Landfeld
 };
 export const RES_TERRAIN = { wood: "forest", brick: "hills", sheep: "pasture", wheat: "fields", ore: "mountains" };
 export const DEV = ["knight", "road", "plenty", "monopoly", "vp"];
 export const DEV_NAME = { knight: "Ritter", road: "Straßenbau", plenty: "Erfindung", monopoly: "Monopol", vp: "Siegpunkt" };
 export const DEV_TEXT = {
-  knight: "Versetze den Räuber und ziehe eine Karte. Zählt für die Größte Rittermacht.",
-  road: "Baue 2 Straßen kostenlos.",
+  knight: "Versetze den Räuber (oder Piraten) und ziehe eine Karte. Zählt für die Größte Rittermacht.",
+  road: "Baue 2 Straßen oder Schiffe kostenlos.",
   plenty: "Nimm 2 beliebige Rohstoffe aus der Bank.",
   monopoly: "Nenne einen Rohstoff – alle Mitspieler geben dir ihre Karten davon.",
   vp: "1 Siegpunkt. Bleibt verdeckt, bis du gewinnst."
@@ -35,7 +37,7 @@ export const COLORS = [
   { name: "Rot", c: "#e53935" }, { name: "Blau", c: "#1e88e5" }, { name: "Orange", c: "#fb8c00" },
   { name: "Weiß", c: "#f2f2f2" }, { name: "Grün", c: "#43a047" }, { name: "Lila", c: "#8e24aa" }
 ];
-export const BUILD_NAME = { road: "Straße", settlement: "Siedlung", city: "Stadt", dev: "Entwicklungskarte" };
+export const BUILD_NAME = { road: "Straße", ship: "Schiff", settlement: "Siedlung", city: "Stadt", dev: "Entwicklungskarte" };
 
 // ---------------------------------------------------------------------
 // Regeln
@@ -52,6 +54,7 @@ export const DEFAULT_RULES = {
   friendlyRobber: false,      // Spieler mit höchstens 2 sichtbaren Punkten sind geschützt
   bankRate: 4, portGeneric: 3, portSpecial: 2,
   playerTrade: true,
+  botOffers: true,            // Bots bieten selbst Tauschgeschäfte an
   bankSize: 19,               // 0 = unbegrenzt
   setupResources: "second",   // second | both | none
   startBonus: 0,              // zusätzlich je Rohstoff zum Start
@@ -59,13 +62,19 @@ export const DEFAULT_RULES = {
   deck: { knight: 14, road: 2, plenty: 2, monopoly: 2, vp: 5 },
   devSameTurn: false,         // gekaufte Karten sofort spielbar
   devPerTurn: 1,
+  specialBuild: "auto",       // Sonder-Bauphase: auto (ab 5 Spielern) | on | off
+  ships: false,               // Seefahrer: Schiffe
+  shipMove: true,             // ein offenes Schiff pro Zug versetzen
+  pirate: false,              // Pirat auf dem Meer
+  islandBonus: 0,             // Siegpunkte für die erste Siedlung auf einer fremden Insel
   costs: {
     road:       { wood: 1, brick: 1 },
+    ship:       { wood: 1, sheep: 1 },
     settlement: { wood: 1, brick: 1, sheep: 1, wheat: 1 },
     city:       { wheat: 2, ore: 3 },
     dev:        { sheep: 1, wheat: 1, ore: 1 }
   },
-  pieces: { road: 15, settlement: 5, city: 4 },
+  pieces: { road: 15, ship: 15, settlement: 5, city: 4 },
   cityYield: 2
 };
 
@@ -76,7 +85,9 @@ export const RULE_PRESETS = [
   { id: "gemuetlich", name: "Gemütlich", desc: "Keine 7 in den ersten 2 Runden, freundlicher Räuber, fairer Würfelstapel.",
     rules: { noSevenRounds: 2, friendlyRobber: true, dice: "deck" } },
   { id: "handel", name: "Handelsinsel", desc: "Bank 3:1, Häfen 2:1 bzw. 1:1 – viel Tauschen, 12 Punkte zum Sieg.",
-    rules: { bankRate: 3, portGeneric: 2, portSpecial: 1, vpToWin: 12, pieces: { road: 20, settlement: 6, city: 5 } } }
+    rules: { bankRate: 3, portGeneric: 2, portSpecial: 1, vpToWin: 12, pieces: { road: 20, settlement: 6, city: 5 } } },
+  { id: "seefahrer", name: "Seefahrer", desc: "Schiffe, Pirat und 2 Bonuspunkte für jede neue Insel – 12 Punkte zum Sieg. Passt zur „Inselwelt“.",
+    rules: { ships: true, pirate: true, islandBonus: 2, vpToWin: 12 } }
 ];
 
 const clampInt = (v, lo, hi, d) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
@@ -98,6 +109,7 @@ export function normalizeRules(r) {
   out.portGeneric = clampInt(out.portGeneric, 1, 8, d.portGeneric);
   out.portSpecial = clampInt(out.portSpecial, 1, 8, d.portSpecial);
   out.playerTrade = out.playerTrade !== false;
+  out.botOffers = out.botOffers !== false;
   out.bankSize = clampInt(out.bankSize, 0, 99, d.bankSize);
   out.setupResources = ["second", "both", "none"].includes(out.setupResources) ? out.setupResources : "second";
   out.startBonus = clampInt(out.startBonus, 0, 5, 0);
@@ -106,6 +118,11 @@ export function normalizeRules(r) {
   for (const k of DEV) out.deck[k] = clampInt(out.deck[k], 0, 40, d.deck[k]);
   out.devSameTurn = !!out.devSameTurn;
   out.devPerTurn = clampInt(out.devPerTurn, 1, 5, 1);
+  out.specialBuild = ["auto", "on", "off"].includes(out.specialBuild) ? out.specialBuild : "auto";
+  out.ships = !!out.ships;
+  out.shipMove = out.shipMove !== false;
+  out.pirate = !!out.pirate && out.ships;
+  out.islandBonus = clampInt(out.islandBonus, 0, 5, 0);
   out.costs = {};
   for (const k of Object.keys(d.costs)) {
     const src = (r.costs && r.costs[k]) || d.costs[k];
@@ -115,6 +132,7 @@ export function normalizeRules(r) {
   }
   out.pieces = { ...d.pieces, ...(r.pieces || {}) };
   out.pieces.road = clampInt(out.pieces.road, 2, 60, 15);
+  out.pieces.ship = clampInt(out.pieces.ship, 0, 60, 15);
   out.pieces.settlement = clampInt(out.pieces.settlement, 2, 20, 5);
   out.pieces.city = clampInt(out.pieces.city, 0, 20, 4);
   out.cityYield = clampInt(out.cityYield, 1, 4, 2);
@@ -144,37 +162,69 @@ export const SQ3 = Math.sqrt(3);
 export const hexXY = (q, r) => [(2 * q + r) * SQ3 / 2, 1.5 * r];
 export const vertXY = v => [v.X * SQ3 / 2, v.Y / 2];
 const key = (q, r) => q + "," + r;
+export const hexDist = (a, b) => (Math.abs(a.q - b.q) + Math.abs(a.r - b.r) + Math.abs(a.q + a.r - b.q - b.r)) / 2;
+export const isLand = t => t.t !== "sea";
 
-/** Abgeleitetes Brett aus einer Karte { tiles:[{q,r,t,n}], ports:[{a:"X,Y", b:"X,Y", type}] } */
+/**
+ * Abgeleitetes Brett aus einer Karte { tiles:[{q,r,t,n}], ports:[{a:"X,Y", b:"X,Y", type}] }
+ *   hexes     Landfelder (Index = Räuber-Position)
+ *   sea       Meerfelder: Ring um das Land + offenes Meer aus der Karte (Index = Piraten-Position)
+ *   verts     Ecken: hexes (Land), seas (Meer), edges, adj, port
+ *   edges     Kanten: hexes (Land), seas (Meer) – Straße braucht Land, Schiff braucht Meer
+ *   islands   Anzahl Inseln; hex.island / vert.island
+ */
 export function buildBoard(map) {
-  const hexes = map.tiles.map((t, i) => ({ i, q: t.q, r: t.r, t: t.t, n: t.n == null ? null : t.n, verts: [] }));
+  const landTiles = map.tiles.filter(isLand);
+  const hexes = landTiles.map((t, i) => ({ i, q: t.q, r: t.r, t: t.t, n: t.n == null ? null : t.n, verts: [], island: -1 }));
   const hexAt = new Map(hexes.map(h => [key(h.q, h.r), h]));
+  const seaPos = new Map();
+  for (const t of map.tiles) if (!isLand(t) && !hexAt.has(key(t.q, t.r))) seaPos.set(key(t.q, t.r), { q: t.q, r: t.r, explicit: true });
+  for (const h of hexes) for (const [dq, dr] of NB) {
+    const k = key(h.q + dq, h.r + dr);
+    if (!hexAt.has(k) && !seaPos.has(k)) seaPos.set(k, { q: h.q + dq, r: h.r + dr, explicit: false });
+  }
+  const sea = [...seaPos.values()].map((s, i) => ({ i, ...s, verts: [], edges: [] }));
+  const seaAt = new Map(sea.map(s => [key(s.q, s.r), s]));
   const verts = [], vAt = new Map(), edges = [], eAt = new Map();
   const vid = (X, Y) => {
     const k = X + "," + Y;
-    if (!vAt.has(k)) { vAt.set(k, verts.length); verts.push({ i: verts.length, X, Y, k, hexes: [], edges: [], adj: [], port: null }); }
+    if (!vAt.has(k)) { vAt.set(k, verts.length); verts.push({ i: verts.length, X, Y, k, hexes: [], seas: [], edges: [], adj: [], port: null, island: -1 }); }
     return vAt.get(k);
   };
-  for (const h of hexes) {
+  const corners = (h, list) => {
     const X0 = 2 * h.q + h.r, Y0 = 3 * h.r;
-    for (const c of CORNER) { const v = vid(X0 + c[0], Y0 + c[1]); h.verts.push(v); verts[v].hexes.push(h.i); }
-  }
-  for (const h of hexes) for (let k = 0; k < 6; k++) {
-    const a = h.verts[k], b = h.verts[(k + 1) % 6];
-    const ek = Math.min(a, b) + "-" + Math.max(a, b);
-    let e = eAt.get(ek);
-    if (e == null) {
-      e = edges.length; eAt.set(ek, e);
-      edges.push({ i: e, a, b, hexes: [] });
-      verts[a].edges.push(e); verts[b].edges.push(e); verts[a].adj.push(b); verts[b].adj.push(a);
+    for (const c of CORNER) { const v = vid(X0 + c[0], Y0 + c[1]); h.verts.push(v); verts[v][list].push(h.i); }
+  };
+  for (const h of hexes) corners(h, "hexes");
+  for (const s of sea) corners(s, "seas");
+  const addEdges = (h, list) => {
+    for (let k = 0; k < 6; k++) {
+      const a = h.verts[k], b = h.verts[(k + 1) % 6];
+      const ek = Math.min(a, b) + "-" + Math.max(a, b);
+      let e = eAt.get(ek);
+      if (e == null) {
+        e = edges.length; eAt.set(ek, e);
+        edges.push({ i: e, a, b, hexes: [], seas: [] });
+        verts[a].edges.push(e); verts[b].edges.push(e); verts[a].adj.push(b); verts[b].adj.push(a);
+      }
+      edges[e][list].push(h.i);
+      if (list === "seas") h.edges.push(e);
     }
-    edges[e].hexes.push(h.i);
+  };
+  for (const h of hexes) addEdges(h, "hexes");
+  for (const s of sea) addEdges(s, "seas");
+  // Inseln = zusammenhängende Landfelder
+  let islands = 0;
+  for (const h of hexes) {
+    if (h.island >= 0) continue;
+    const stack = [h]; h.island = islands;
+    while (stack.length) {
+      const c = stack.pop();
+      for (const [dq, dr] of NB) { const o = hexAt.get(key(c.q + dq, c.r + dr)); if (o && o.island < 0) { o.island = islands; stack.push(o); } }
+    }
+    islands++;
   }
-  const sea = [], seen = new Set();
-  for (const h of hexes) for (const [dq, dr] of NB) {
-    const k = key(h.q + dq, h.r + dr);
-    if (!hexAt.has(k) && !seen.has(k)) { seen.add(k); sea.push({ q: h.q + dq, r: h.r + dr }); }
-  }
+  for (const v of verts) if (v.hexes.length) v.island = hexes[v.hexes[0]].island;
   const ports = [];
   for (const p of map.ports || []) {
     const a = vAt.get(p.a), b = vAt.get(p.b);
@@ -187,7 +237,7 @@ export function buildBoard(map) {
       if (!cur || (cur === "any" && p.type !== "any")) verts[v].port = p.type;
     }
   }
-  return { hexes, hexAt, verts, vAt, edges, eAt, sea, ports };
+  return { hexes, hexAt, sea, seaAt, verts, vAt, edges, eAt, ports, islands };
 }
 export const coastalEdges = b => b.edges.filter(e => e.hexes.length === 1);
 function board(G) {
@@ -205,6 +255,7 @@ export const SHAPES = {
   large:   { name: "Groß (5–6 Spieler)", rows: [3, 4, 5, 6, 5, 4, 3] },
   long:    { name: "Langgezogen", rows: [4, 5, 6, 7, 6, 5, 4] },
   wide:    { name: "Breit", rows: [5, 6, 7, 6, 5] },
+  islands: { name: "Inselwelt (Seefahrer)" },
   random:  { name: "Zufällige Insel" }
 };
 
@@ -235,13 +286,35 @@ export function randomShape(n, r = rnd) {
   }
   return [...set.values()];
 }
+/** Inselwelt: eine Hauptinsel und 3 kleine Inseln, getrennt durch 1–2 Reihen Meer */
+export function islandsShape(r = rnd) {
+  const minD = (A, B) => { let m = Infinity; for (const a of A) for (const b of B) m = Math.min(m, hexDist(a, b)); return m; };
+  const main = randomShape(14 + Math.floor(r() * 4), r);
+  const all = main.slice();
+  const dirs = shuffle([0, 1, 2, 3, 4, 5], r);
+  let placed = 0;
+  for (const d of dirs) {
+    if (placed >= 3) break;
+    const isl = randomShape(3 + Math.floor(r() * 3), r);
+    let pick = null;
+    for (let dist = 2; dist <= 12; dist++) {
+      const off = [NB[d][0] * dist + NB[(d + 1) % 6][0] * Math.floor(r() * 2), NB[d][1] * dist + NB[(d + 1) % 6][1] * Math.floor(r() * 2)];
+      const cand = isl.map(p => ({ q: p.q + off[0], r: p.r + off[1] }));
+      const m = minD(cand, all);
+      if (m >= 3) { pick = cand; break; }   // zwei Reihen Meer dazwischen – Schiffe kommen hinüber
+    }
+    if (pick) { all.push(...pick); placed++; }
+  }
+  return all;
+}
 
 /** Standard-Verteilung der Landschaften für n Felder (wie 4:3:4:4:3 mit 1 Wüste je 19 Felder) */
-export function defaultTerrain(n, deserts) {
+export function defaultTerrain(n, deserts, gold = 0) {
   if (deserts == null) deserts = n >= 10 ? Math.max(1, Math.round(n / 19)) : 0;
   deserts = Math.min(deserts, n);
-  const rest = n - deserts, w = { forest: 4, pasture: 4, fields: 4, hills: 3, mountains: 3 };
-  const out = { forest: 0, hills: 0, pasture: 0, fields: 0, mountains: 0, desert: deserts, gold: 0 };
+  gold = Math.min(gold, n - deserts);
+  const rest = n - deserts - gold, w = { forest: 4, pasture: 4, fields: 4, hills: 3, mountains: 3 };
+  const out = { forest: 0, hills: 0, pasture: 0, fields: 0, mountains: 0, desert: deserts, gold };
   const fr = [];
   for (const [t, x] of Object.entries(w)) { const v = rest * x / 18; out[t] = Math.floor(v); fr.push([v - out[t], t]); }
   let left = rest - Object.keys(w).reduce((s, t) => s + out[t], 0);
@@ -262,13 +335,14 @@ const isRed = n => n === 6 || n === 8;
 
 /** Zahlen verteilen, so dass 6/8 nicht nebeneinander liegen (und optional keine gleichen Zahlen) */
 export function assignNumbers(tiles, opts = {}, r = rnd) {
-  const at = new Map(tiles.map(t => [key(t.q, t.r), t]));
+  const land = tiles.filter(isLand);
+  const at = new Map(land.map(t => [key(t.q, t.r), t]));
   const nbrs = t => NB.map(([a, b]) => at.get(key(t.q + a, t.r + b))).filter(Boolean);
-  const open = tiles.filter(t => t.n == null && t.t !== "desert" && t.t !== "random_desert");
+  const open = land.filter(t => t.n == null && t.t !== "desert");
   const nums = opts.numbers || numbersFor(open.length);
   const bad = () => {
     let v = 0;
-    for (const t of tiles) if (t.n) for (const o of nbrs(t)) if (o.n) {
+    for (const t of land) if (t.n) for (const o of nbrs(t)) if (o.n) {
       if (opts.noRedNeighbors !== false && isRed(t.n) && isRed(o.n)) v += 10;
       if (opts.noSameNeighbors !== false && t.n === o.n) v += 3;
       if (opts.noRareNeighbors && (t.n === 2 || t.n === 12) && (o.n === 2 || o.n === 12)) v += 1;
@@ -288,6 +362,7 @@ export function assignNumbers(tiles, opts = {}, r = rnd) {
 
 /** Landschaften verteilen – möglichst wenige gleiche Nachbarn */
 export function assignTerrain(tiles, counts, r = rnd) {
+  tiles = tiles.filter(isLand);
   const list = [];
   for (const [t, c] of Object.entries(counts)) for (let i = 0; i < c; i++) list.push(t);
   while (list.length < tiles.length) list.push("desert");
@@ -322,7 +397,6 @@ export function autoPorts(tiles, r = rnd, count) {
     for (let k = 0; k < coast.length; k++) {
       const e = coast[(Math.floor(start + i * step) + k) % coast.length];
       if (used.has(e.a) || used.has(e.b)) continue;
-      // nicht an einer Ecke, die nur zu einem Feld gehört und zwei Küstenkanten hat? passt trotzdem – nur Doppelbelegung vermeiden
       chosen.push(e);
       for (const v of [e.a, e.b]) { used.add(v); for (const w of b.verts[v].adj) used.add(w); }
       break;
@@ -336,14 +410,14 @@ export function autoPorts(tiles, r = rnd, count) {
   return chosen.map((e, i) => ({ a: b.verts[e.a].k, b: b.verts[e.b].k, type: types[i] }));
 }
 
-/** Fertige Zufallskarte. opts: { shape, tiles (Positionen), counts, size, numbers… } */
+/** Fertige Zufallskarte. opts: { shape, positions, counts, size, numbers… } */
 export function generateMap(opts = {}) {
   const r = opts.seed != null ? rng(opts.seed) : rnd;
   const shape = opts.shape || "classic";
   let pos = opts.positions;
-  if (!pos) pos = shape === "random" ? randomShape(opts.size || 19, r) : shapeFromRows((SHAPES[shape] || SHAPES.classic).rows);
+  if (!pos) pos = shape === "random" ? randomShape(opts.size || 19, r) : shape === "islands" ? islandsShape(r) : shapeFromRows((SHAPES[shape] || SHAPES.classic).rows);
   const tiles = pos.map(p => ({ q: p.q, r: p.r, t: null, n: null }));
-  assignTerrain(tiles, opts.counts || defaultTerrain(tiles.length), r);
+  assignTerrain(tiles, opts.counts || defaultTerrain(tiles.length, null, shape === "islands" ? 2 : 0), r);
   assignNumbers(tiles, opts, r);
   const ports = opts.ports === false ? [] : autoPorts(tiles, r);
   return { name: opts.name || (SHAPES[shape] || SHAPES.classic).name, tiles, ports };
@@ -351,12 +425,9 @@ export function generateMap(opts = {}) {
 
 /** Karte für den Spielstart fertig machen: Zufallsfelder auslosen, fehlende Zahlen verteilen */
 export function resolveMap(map, opts = {}) {
-  const tiles = map.tiles.map(t => ({ q: t.q, r: t.r, t: t.t, n: t.t === "desert" ? null : (t.n || null) }));
+  const tiles = map.tiles.map(t => ({ q: t.q, r: t.r, t: t.t, n: (t.t === "desert" || t.t === "sea") ? null : (t.n || null) }));
   const rand = tiles.filter(t => t.t === "random");
-  if (rand.length) {
-    const c = defaultTerrain(rand.length, Math.round(rand.length / 19));
-    assignTerrain(rand, c);
-  }
+  if (rand.length) assignTerrain(rand, defaultTerrain(rand.length, Math.round(rand.length / 19)));
   for (const t of tiles) if (t.t === "desert") t.n = null;
   assignNumbers(tiles, opts);
   return { name: map.name, tiles, ports: (map.ports || []).map(p => ({ ...p })) };
@@ -365,11 +436,18 @@ export function resolveMap(map, opts = {}) {
 // ---------------------------------------------------------------------
 // Neues Spiel
 // ---------------------------------------------------------------------
+function freshState(G) {
+  const defaults = {
+    ships: {}, pirate: -1, shipMoved: false, shipsNew: [], home: {}, islandVP: {}, islandsDone: {},
+    offer: null, offersMade: 0, offerKeys: [], sb: null, sbQueue: [], thief: "robber"
+  };
+  for (const [k, v] of Object.entries(defaults)) if (G[k] === undefined) G[k] = v;
+}
 export function newGame({ map, rules, players }) {
   rules = normalizeRules(rules);
   const n = players.length;
   const G = {
-    v: 1, rules, map,
+    v: 2, rules, map,
     players: players.map((p, i) => ({
       name: p.name || "Spieler " + (i + 1), color: p.color || COLORS[i % COLORS.length].c,
       bot: !!p.bot, level: p.level || "normal",
@@ -382,9 +460,16 @@ export function newGame({ map, rules, players }) {
     pending: {}, longest: null, army: null, log: [], winner: null, stats: { rolls: Array(13).fill(0) },
     started: Date.now()
   };
+  freshState(G);
   const b = board(G);
   const desert = b.hexes.find(h => h.t === "desert");
   G.robber = rules.robber && desert ? desert.i : -1;
+  if (rules.pirate && b.sea.length) {
+    // Pirat startet auf einem Meerfeld möglichst weit weg vom Land-Mittelpunkt
+    let best = 0, bd = -1;
+    for (const s of b.sea) { const d = Math.abs(s.q) + Math.abs(s.r) + Math.abs(s.q + s.r); if (d > bd) { bd = d; best = s.i; } }
+    G.pirate = best;
+  }
   if (rules.bankSize) { G.bank = {}; for (const r of RES) G.bank[r] = rules.bankSize; }
   if (rules.devCards) {
     for (const k of DEV) for (let i = 0; i < rules.deck[k]; i++) G.deck.push(k);
@@ -400,7 +485,13 @@ export function newGame({ map, rules, players }) {
   log(G, null, "Neues Spiel auf „" + (map.name || "Insel") + "“. " + G.players[G.cur].name + " beginnt.");
   return G;
 }
-export function revive(G) { board(G); return G; }
+/** Gespeicherten Stand wieder benutzbar machen (auch ältere Stände) */
+export function revive(G) {
+  G.rules = normalizeRules(G.rules);
+  freshState(G);
+  board(G);
+  return G;
+}
 
 // ---------------------------------------------------------------------
 // Hilfen
@@ -421,19 +512,27 @@ export const costText = cost => RES.filter(r => cost[r]).map(r => cost[r] + "× 
 const fmtRes = o => RES.filter(r => o[r]).map(r => o[r] + " " + RES_NAME[r]).join(", ") || "nichts";
 export { fmtRes };
 
+/** Wer baut gerade? (in der Sonder-Bauphase nicht der Spieler am Zug) */
+export const activePlayer = G => G.phase === "special" ? G.sb : G.cur;
+export function specialActive(G) {
+  const s = G.rules.specialBuild;
+  return s === "on" || (s === "auto" && G.players.length >= 5);
+}
+
 export function counts(G, pi) {
-  let s = 0, c = 0, r = 0;
+  let s = 0, c = 0, r = 0, sh = 0;
   for (const b of Object.values(G.buildings)) if (b.p === pi) b.city ? c++ : s++;
   for (const o of Object.values(G.roads)) if (o === pi) r++;
-  return { settlements: s, cities: c, roads: r };
+  for (const o of Object.values(G.ships || {})) if (o === pi) sh++;
+  return { settlements: s, cities: c, roads: r, ships: sh };
 }
 export function piecesLeft(G, pi) {
   const c = counts(G, pi), P = G.rules.pieces;
-  return { road: P.road - c.roads, settlement: P.settlement - c.settlements, city: P.city - c.cities };
+  return { road: P.road - c.roads, ship: G.rules.ships ? P.ship - c.ships : 0, settlement: P.settlement - c.settlements, city: P.city - c.cities };
 }
 export function vp(G, pi, hidden = true) {
   const c = counts(G, pi), p = G.players[pi], R = G.rules;
-  let v = c.settlements + 2 * c.cities;
+  let v = c.settlements + 2 * c.cities + ((G.islandVP && G.islandVP[pi]) || 0);
   if (G.longest && G.longest.p === pi) v += R.bonusVP;
   if (G.army && G.army.p === pi) v += R.bonusVP;
   if (hidden) v += p.dev.filter(d => d.t === "vp").length;
@@ -467,12 +566,12 @@ export function production(G, pi) {
 // Erlaubte Orte
 // ---------------------------------------------------------------------
 function spacingOk(G, b, v) {
-  if (G.buildings[v]) return false;
+  if (!b.verts[v].hexes.length || G.buildings[v]) return false;
   for (const w of b.verts[v].adj) if (G.buildings[w]) return false;
   return true;
 }
 function touchesNetwork(G, b, pi, v) {
-  for (const e of b.verts[v].edges) if (G.roads[e] === pi) return true;
+  for (const e of b.verts[v].edges) if (G.roads[e] === pi || G.ships[e] === pi) return true;
   return false;
 }
 export function settlementSpots(G, pi, setup = G.phase === "setup") {
@@ -482,14 +581,15 @@ export function settlementSpots(G, pi, setup = G.phase === "setup") {
   for (const v of b.verts) if (spacingOk(G, b, v.i) && (setup || touchesNetwork(G, b, pi, v.i))) out.push(v.i);
   return out;
 }
+const occupied = (G, e) => G.roads[e] != null || G.ships[e] != null;
 function roadOk(G, b, pi, e) {
-  if (G.roads[e] != null) return false;
   const E = b.edges[e];
+  if (!E.hexes.length || occupied(G, e)) return false;
   for (const v of [E.a, E.b]) {
     const bd = G.buildings[v];
     if (bd && bd.p === pi) return true;
     if (bd && bd.p !== pi) continue;
-    if (touchesNetwork(G, b, pi, v)) return true;
+    for (const e2 of b.verts[v].edges) if (G.roads[e2] === pi) return true;   // Straßen hängen nur an Straßen (oder Gebäuden)
   }
   return false;
 }
@@ -498,67 +598,119 @@ export function roadSpots(G, pi) {
   if (piecesLeft(G, pi).road <= 0) return [];
   if (G.phase === "setup") {
     const v = G.setup.last;
-    return v == null ? [] : b.verts[v].edges.filter(e => G.roads[e] == null);
+    return v == null ? [] : b.verts[v].edges.filter(e => b.edges[e].hexes.length && !occupied(G, e));
   }
   return b.edges.filter(e => roadOk(G, b, pi, e.i)).map(e => e.i);
+}
+export const pirateEdges = G => (G.pirate >= 0 && board(G).sea[G.pirate]) ? board(G).sea[G.pirate].edges : [];
+function shipOk(G, b, pi, e, ignore) {
+  const E = b.edges[e];
+  if (!E.seas.length || occupied(G, e) || e === ignore) return false;
+  if (pirateEdges(G).includes(e)) return false;
+  for (const v of [E.a, E.b]) {
+    const bd = G.buildings[v];
+    if (bd && bd.p === pi) return true;
+    if (bd && bd.p !== pi) continue;
+    for (const e2 of b.verts[v].edges) if (e2 !== ignore && G.ships[e2] === pi) return true;   // Schiffe hängen nur an Schiffen (oder Gebäuden)
+  }
+  return false;
+}
+export function shipSpots(G, pi, ignore = -1) {
+  if (!G.rules.ships || piecesLeft(G, pi).ship <= 0 && ignore < 0) return [];
+  const b = board(G);
+  return b.edges.filter(e => shipOk(G, b, pi, e.i, ignore)).map(e => e.i);
+}
+/** Schiffe, die gerade versetzt werden dürfen (offenes Ende, nicht in diesem Zug gebaut, nicht am Piraten) */
+export function movableShips(G, pi) {
+  const R = G.rules;
+  if (!R.ships || !R.shipMove || G.shipMoved || G.phase !== "main" || pi !== G.cur) return [];
+  const b = board(G), pe = pirateEdges(G), out = [];
+  for (const [e, o] of Object.entries(G.ships)) {
+    if (o !== pi || G.shipsNew.includes(+e) || pe.includes(+e)) continue;
+    const E = b.edges[e];
+    const open = [E.a, E.b].some(v => {
+      const bd = G.buildings[v];
+      if (bd && bd.p === pi) return false;
+      return !b.verts[v].edges.some(e2 => e2 !== +e && G.ships[e2] === pi);
+    });
+    if (open && shipSpots(G, pi, +e).length) out.push(+e);
+  }
+  return out;
 }
 export function citySpots(G, pi) {
   if (piecesLeft(G, pi).city <= 0) return [];
   return Object.entries(G.buildings).filter(([, bd]) => bd.p === pi && !bd.city).map(([v]) => +v);
 }
+const protectedP = (G, p) => G.rules.friendlyRobber && vp(G, p, false) <= 2;
 export function robberSpots(G) {
   const b = board(G), cur = G.cur;
   let list = b.hexes.filter(h => h.i !== G.robber).map(h => h.i);
   if (G.rules.friendlyRobber) {
-    const safe = list.filter(h => b.hexes[h].verts.every(v => { const bd = G.buildings[v]; return !bd || bd.p === cur || vp(G, bd.p, false) > 2; }));
+    const safe = list.filter(h => b.hexes[h].verts.every(v => { const bd = G.buildings[v]; return !bd || bd.p === cur || !protectedP(G, bd.p); }));
     if (safe.length) list = safe;
   }
   return list;
+}
+export function pirateSpots(G) {
+  if (!G.rules.pirate) return [];
+  return board(G).sea.filter(s => s.i !== G.pirate).map(s => s.i);
 }
 export function stealTargets(G, hex) {
   const b = board(G), out = new Set();
   for (const v of b.hexes[hex].verts) {
     const bd = G.buildings[v];
-    if (bd && bd.p !== G.cur && handSize(G.players[bd.p]) > 0) {
-      if (G.rules.friendlyRobber && vp(G, bd.p, false) <= 2) continue;
-      out.add(bd.p);
-    }
+    if (bd && bd.p !== G.cur && handSize(G.players[bd.p]) > 0 && !protectedP(G, bd.p)) out.add(bd.p);
   }
   return [...out];
 }
+export function pirateTargets(G, sea) {
+  const b = board(G), out = new Set();
+  for (const e of b.sea[sea].edges) {
+    const o = G.ships[e];
+    if (o != null && o !== G.cur && handSize(G.players[o]) > 0 && !protectedP(G, o)) out.add(o);
+  }
+  return [...out];
+}
+export const currentStealTargets = G => G.thief === "pirate" ? pirateTargets(G, G.pirate) : (G.robber >= 0 ? stealTargets(G, G.robber) : []);
 export function playableDev(G, pi) {
   const p = G.players[pi], R = G.rules;
   if (pi !== G.cur || !["roll", "main"].includes(G.phase) || G.devPlayed >= R.devPerTurn) return [];
   const out = new Set();
   for (const d of p.dev) if (d.t !== "vp" && (R.devSameTurn || d.turn < G.turn)) out.add(d.t);
-  if (out.has("road") && (!roadSpots(G, pi).length)) out.delete("road");
+  if (out.has("road") && !roadSpots(G, pi).length && !shipSpots(G, pi).length) out.delete("road");
   return [...out];
 }
 
 // ---------------------------------------------------------------------
-// Längste Handelsstraße & Größte Rittermacht
+// Längste Handelsstraße (Straßen + Schiffe) & Größte Rittermacht
 // ---------------------------------------------------------------------
 export function roadLength(G, pi) {
   const b = board(G);
-  const mine = Object.entries(G.roads).filter(([, o]) => o === pi).map(([e]) => +e);
+  const mine = [];
+  for (const [e, o] of Object.entries(G.roads)) if (o === pi) mine.push(+e);
+  for (const [e, o] of Object.entries(G.ships)) if (o === pi) mine.push(+e);
   if (!mine.length) return 0;
   let best = 0;
   const used = new Set();
+  const own = v => { const bd = G.buildings[v]; return bd && bd.p === pi; };
   const blocked = v => { const bd = G.buildings[v]; return bd && bd.p !== pi; };
-  const dfs = (v, len) => {
+  const kind = e => G.roads[e] === pi ? "road" : G.ships[e] === pi ? "ship" : null;
+  const dfs = (v, len, last) => {
     if (len > best) best = len;
     if (len > 0 && blocked(v)) return;
     for (const e of b.verts[v].edges) {
-      if (G.roads[e] !== pi || used.has(e)) continue;
+      const k = kind(e);
+      if (!k || used.has(e)) continue;
+      if (last && k !== last && !own(v)) continue;   // Wechsel Straße ↔ Schiff nur an eigener Siedlung
       used.add(e);
       const E = b.edges[e];
-      dfs(E.a === v ? E.b : E.a, len + 1);
+      dfs(E.a === v ? E.b : E.a, len + 1, k);
       used.delete(e);
     }
   };
   const starts = new Set();
   for (const e of mine) { starts.add(b.edges[e].a); starts.add(b.edges[e].b); }
-  for (const v of starts) dfs(v, 0);
+  for (const v of starts) dfs(v, 0, null);
   return best;
 }
 function updateLongest(G) {
@@ -586,6 +738,15 @@ function updateArmy(G, pi) {
     log(G, pi, G.players[pi].name + " hat jetzt die Größte Rittermacht (" + k + ").");
   } else if (G.army.p === pi) G.army.size = k;
 }
+function islandCheck(G, pi, v) {
+  const R = G.rules, b = board(G), isl = b.verts[v].island;
+  if (!R.islandBonus || isl < 0) return;
+  const home = G.home[pi] || [], done = G.islandsDone[pi] || (G.islandsDone[pi] = []);
+  if (home.includes(isl) || done.includes(isl)) return;
+  done.push(isl);
+  G.islandVP[pi] = (G.islandVP[pi] || 0) + R.islandBonus;
+  log(G, pi, G.players[pi].name + " besiedelt eine neue Insel: +" + R.islandBonus + " Siegpunkte!");
+}
 
 // ---------------------------------------------------------------------
 // Aktionen: act(G, a) → null oder Fehlertext
@@ -600,7 +761,7 @@ export function act(G, a) {
 }
 
 function checkWin(G) {
-  if (G.phase === "setup" || G.phase === "over") return;
+  if (G.phase === "setup" || G.phase === "over" || G.phase === "special") return;   // gewonnen wird nur im eigenen Zug
   if (vp(G, G.cur) >= G.rules.vpToWin) {
     G.phase = "over"; G.winner = G.cur; G.ended = Date.now();
     log(G, G.cur, G.players[G.cur].name + " gewinnt mit " + vp(G, G.cur) + " Siegpunkten!");
@@ -650,16 +811,32 @@ function produce(G, sum) {
   return pend;
 }
 
-function afterRoll(G) {
-  // Nach Ausschüttung: Goldfluss-Wahl, sonst weiter zum Bauen
-  if (Object.keys(G.pending).length) { G.phase = "gold"; return; }
-  G.phase = "main";
-}
-
 function startRobber(G, resume) {
-  if (!G.rules.robber) { G.phase = resume; return; }
+  if (!G.rules.robber && !G.rules.pirate) { G.phase = resume; return; }
   G.resume = resume;
   G.phase = "robber";
+}
+
+function nextTurn(G) {
+  G.turn++; G.devPlayed = 0; G.dice = null;
+  G.cur = (G.cur + 1) % G.players.length;
+  if (G.cur === G.setup.start) G.round++;
+  G.phase = "roll";
+  G.shipMoved = false; G.shipsNew = []; G.offersMade = 0; G.offerKeys = []; G.offer = null;
+  G.sb = null; G.sbQueue = [];
+}
+
+function endSetup(G) {
+  G.phase = "roll"; G.cur = G.setup.start; G.turn = 1; G.round = 0;
+  updateLongest(G);
+  log(G, null, "Die Gründungsphase ist vorbei. " + G.players[G.cur].name + " würfelt als Erste/r.");
+}
+
+/** Baut der richtige Spieler in der richtigen Phase? → Spielerindex oder Fehlertext */
+function builder(G) {
+  if (G.phase === "main") return G.cur;
+  if (G.phase === "special") return G.sb;
+  return "Jetzt kannst du nicht bauen.";
 }
 
 const ACTIONS = {
@@ -668,6 +845,8 @@ const ACTIONS = {
     if (!settlementSpots(G, G.cur, true).includes(v)) return "Hier darf keine Siedlung stehen.";
     const b = board(G), p = G.players[G.cur];
     G.buildings[v] = { p: G.cur, city: false };
+    const home = G.home[G.cur] || (G.home[G.cur] = []);
+    if (b.verts[v].island >= 0 && !home.includes(b.verts[v].island)) home.push(b.verts[v].island);
     G.setup.last = v; G.setup.need = "road";
     const second = G.setup.step >= G.players.length;
     const R = G.rules.setupResources;
@@ -687,14 +866,8 @@ const ACTIONS = {
     if (!roadSpots(G, G.cur).includes(e)) return "Die Straße muss an deiner neuen Siedlung liegen.";
     G.roads[e] = G.cur;
     G.setup.step++; G.setup.need = "settlement"; G.setup.last = null;
-    if (G.setup.step >= G.setup.order.length) {
-      G.phase = "roll"; G.cur = G.setup.start; G.turn = 1; G.round = 0;
-      updateLongest(G);
-      log(G, null, "Die Gründungsphase ist vorbei. " + G.players[G.cur].name + " würfelt als Erste/r.");
-    } else {
-      G.cur = G.setup.order[G.setup.step];
-      skipStuckSetup(G);
-    }
+    if (G.setup.step >= G.setup.order.length) endSetup(G);
+    else { G.cur = G.setup.order[G.setup.step]; skipStuckSetup(G); }
   },
   roll(G) {
     if (G.phase !== "roll") return "Jetzt wird nicht gewürfelt.";
@@ -706,13 +879,14 @@ const ACTIONS = {
     log(G, G.cur, G.players[G.cur].name + " würfelt " + sum + ".");
     if (sum === 7) {
       G.pending = {};
-      G.players.forEach((p, i) => { const n = handSize(p); if (n > G.rules.discardLimit && G.rules.robber) G.pending[i] = Math.floor(n / 2); });
+      if (G.rules.robber || G.rules.pirate)
+        G.players.forEach((p, i) => { const n = handSize(p); if (n > G.rules.discardLimit) G.pending[i] = Math.floor(n / 2); });
       if (Object.keys(G.pending).length) { G.phase = "discard"; G.resume = "main"; }
       else startRobber(G, "main");
       return;
     }
     G.pending = produce(G, sum);
-    afterRoll(G);
+    G.phase = Object.keys(G.pending).length ? "gold" : "main";
   },
   discard(G, { p, res }) {
     if (G.phase !== "discard" || !G.pending[p]) return "Du musst nichts abgeben.";
@@ -733,12 +907,21 @@ const ACTIONS = {
     delete G.pending[p];
     if (!Object.keys(G.pending).length) G.phase = "main";
   },
-  robber(G, { hex }) {
+  robber(G, { hex, pirate }) {
     if (G.phase !== "robber") return "Der Räuber wird gerade nicht versetzt.";
-    if (!robberSpots(G).includes(hex)) return "Dorthin darf der Räuber nicht.";
-    G.robber = hex;
-    const t = stealTargets(G, hex);
-    log(G, G.cur, G.players[G.cur].name + " versetzt den Räuber.");
+    let t;
+    if (pirate != null) {
+      if (!pirateSpots(G).includes(pirate)) return "Dorthin darf der Pirat nicht.";
+      G.pirate = pirate; G.thief = "pirate";
+      t = pirateTargets(G, pirate);
+      log(G, G.cur, G.players[G.cur].name + " versetzt den Piraten.");
+    } else {
+      if (!G.rules.robber) return "Ohne Räuber – versetze den Piraten.";
+      if (!robberSpots(G).includes(hex)) return "Dorthin darf der Räuber nicht.";
+      G.robber = hex; G.thief = "robber";
+      t = stealTargets(G, hex);
+      log(G, G.cur, G.players[G.cur].name + " versetzt den Räuber.");
+    }
     if (t.length === 1) return ACTIONS.steal(G, { target: t[0], auto: true });
     if (t.length > 1) { G.phase = "steal"; return; }
     G.phase = G.resume || "main"; G.resume = null;
@@ -746,65 +929,93 @@ const ACTIONS = {
   steal(G, { target, auto }) {
     if (G.phase !== "steal" && !auto) return "Gerade wird nicht geraubt.";
     const victim = G.players[target];
-    if (!victim || !stealTargets(G, G.robber).includes(target)) return "Bei diesem Spieler kannst du nicht rauben.";
+    if (!victim || !currentStealTargets(G).includes(target)) return "Bei diesem Spieler kannst du nicht rauben.";
     const pool = [];
     for (const r of RES) for (let i = 0; i < victim.res[r]; i++) pool.push(r);
     const r = pool[Math.floor(rnd() * pool.length)];
     victim.res[r]--; G.players[G.cur].res[r]++;
-    G.lastSteal = { from: target, to: G.cur, r };
-    log(G, G.cur, G.players[G.cur].name + " raubt " + victim.name + " eine Karte.");
+    G.lastSteal = { from: target, to: G.cur, r, n: G.log.length };
+    log(G, G.cur, G.players[G.cur].name + (G.thief === "pirate" ? " kapert bei " : " raubt ") + victim.name + " eine Karte.");
     G.phase = G.resume || "main"; G.resume = null;
   },
   road(G, { e }) {
     const free = G.phase === "roadBuilding";
-    if (G.phase !== "main" && !free) return "Jetzt kannst du nicht bauen.";
-    const p = G.players[G.cur], cost = G.rules.costs.road;
+    const who = free ? G.cur : builder(G);
+    if (typeof who === "string") return who;
+    const p = G.players[who], cost = G.rules.costs.road;
     if (!free && !canAfford(p, cost)) return "Dir fehlen Rohstoffe für eine Straße.";
-    if (!roadSpots(G, G.cur).includes(e)) return "Hier kannst du keine Straße bauen.";
+    if (!roadSpots(G, who).includes(e)) return "Hier kannst du keine Straße bauen.";
     if (!free) payBank(G, p, cost);
-    G.roads[e] = G.cur;
-    log(G, G.cur, p.name + " baut eine Straße.");
+    G.roads[e] = who;
+    log(G, who, p.name + " baut eine Straße.");
     updateLongest(G);
-    if (free) {
-      G.freeRoads--;
-      if (G.freeRoads <= 0 || !roadSpots(G, G.cur).length) { G.phase = G.resume || "main"; G.resume = null; G.freeRoads = 0; }
-    }
+    if (free) freeBuilt(G);
+  },
+  ship(G, { e }) {
+    if (!G.rules.ships) return "Schiffe sind ausgeschaltet.";
+    const free = G.phase === "roadBuilding";
+    const who = free ? G.cur : builder(G);
+    if (typeof who === "string") return who;
+    const p = G.players[who], cost = G.rules.costs.ship;
+    if (!free && !canAfford(p, cost)) return "Dir fehlen Rohstoffe für ein Schiff.";
+    if (!shipSpots(G, who).includes(e)) return "Hier kannst du kein Schiff bauen.";
+    if (!free) payBank(G, p, cost);
+    G.ships[e] = who;
+    G.shipsNew.push(e);
+    log(G, who, p.name + " baut ein Schiff.");
+    updateLongest(G);
+    if (free) freeBuilt(G);
+  },
+  moveShip(G, { from, to }) {
+    if (!movableShips(G, G.cur).includes(from)) return "Dieses Schiff kann nicht versetzt werden.";
+    if (!shipSpots(G, G.cur, from).includes(to)) return "Dorthin kann das Schiff nicht fahren.";
+    delete G.ships[from];
+    G.ships[to] = G.cur;
+    G.shipMoved = true;
+    G.shipsNew.push(to);
+    log(G, G.cur, G.players[G.cur].name + " versetzt ein Schiff.");
+    updateLongest(G);
   },
   endRoads(G) {
     if (G.phase !== "roadBuilding") return "Kein Straßenbau aktiv.";
     G.phase = G.resume || "main"; G.resume = null; G.freeRoads = 0;
   },
   settlement(G, { v }) {
-    if (G.phase !== "main") return "Jetzt kannst du nicht bauen.";
-    const p = G.players[G.cur], cost = G.rules.costs.settlement;
+    const who = builder(G);
+    if (typeof who === "string") return who;
+    const p = G.players[who], cost = G.rules.costs.settlement;
     if (!canAfford(p, cost)) return "Dir fehlen Rohstoffe für eine Siedlung.";
-    if (!settlementSpots(G, G.cur, false).includes(v)) return "Hier darf keine Siedlung stehen.";
+    if (!settlementSpots(G, who, false).includes(v)) return "Hier darf keine Siedlung stehen.";
     payBank(G, p, cost);
-    G.buildings[v] = { p: G.cur, city: false };
-    log(G, G.cur, p.name + " baut eine Siedlung.");
+    G.buildings[v] = { p: who, city: false };
+    log(G, who, p.name + " baut eine Siedlung.");
+    islandCheck(G, who, v);
     updateLongest(G);   // kann fremde Straßen unterbrechen
   },
   city(G, { v }) {
-    if (G.phase !== "main") return "Jetzt kannst du nicht bauen.";
-    const p = G.players[G.cur], cost = G.rules.costs.city;
+    const who = builder(G);
+    if (typeof who === "string") return who;
+    const p = G.players[who], cost = G.rules.costs.city;
     if (!canAfford(p, cost)) return "Dir fehlen Rohstoffe für eine Stadt.";
-    if (!citySpots(G, G.cur).includes(v)) return "Hier kannst du keine Stadt bauen.";
+    if (!citySpots(G, who).includes(v)) return "Hier kannst du keine Stadt bauen.";
     payBank(G, p, cost);
     G.buildings[v].city = true;
-    log(G, G.cur, p.name + " baut eine Stadt.");
+    log(G, who, p.name + " baut eine Stadt.");
   },
   buyDev(G) {
-    if (G.phase !== "main") return "Jetzt kannst du nichts kaufen.";
+    const who = builder(G);
+    if (typeof who === "string") return who;
     if (!G.rules.devCards) return "Entwicklungskarten sind ausgeschaltet.";
     if (!G.deck.length) return "Es gibt keine Entwicklungskarten mehr.";
-    const p = G.players[G.cur], cost = G.rules.costs.dev;
+    const p = G.players[who], cost = G.rules.costs.dev;
     if (!canAfford(p, cost)) return "Dir fehlen Rohstoffe für eine Entwicklungskarte.";
     payBank(G, p, cost);
     const t = G.deck.pop();
-    p.dev.push({ t, turn: G.turn });
+    // In der Sonder-Bauphase gekaufte Karten zählen als „vor dem eigenen nächsten Zug gekauft“
+    p.dev.push({ t, turn: G.phase === "special" ? G.turn : G.turn });
     p.devBought++;
-    G.lastDev = { p: G.cur, t };
-    log(G, G.cur, p.name + " kauft eine Entwicklungskarte.");
+    G.lastDev = { p: who, t };
+    log(G, who, p.name + " kauft eine Entwicklungskarte.");
   },
   playDev(G, { card, res }) {
     const p = G.players[G.cur];
@@ -824,7 +1035,8 @@ const ACTIONS = {
       updateArmy(G, G.cur);
       startRobber(G, G.phase);
     } else if (card === "road") {
-      G.freeRoads = Math.min(2, piecesLeft(G, G.cur).road);
+      const left = piecesLeft(G, G.cur);
+      G.freeRoads = Math.min(2, left.road + left.ship);
       G.resume = G.phase; G.phase = "roadBuilding";
     } else if (card === "plenty") {
       for (const r of res) give(G, p, r, 1);
@@ -847,33 +1059,74 @@ const ACTIONS = {
   },
   trade(G, { with: o, give: g, get }) {
     if (G.phase !== "main") return "Handeln geht nach dem Würfeln.";
+    return doTrade(G, o, g, get);
+  },
+  /** Der Spieler am Zug schlägt einem Mitspieler einen Tausch vor (Antwort mit respond) */
+  propose(G, { to, give: g, get }) {
+    if (G.phase !== "main") return "Handeln geht nach dem Würfeln.";
     if (!G.rules.playerTrade) return "Handel mit Mitspielern ist ausgeschaltet.";
-    if (o === G.cur || !G.players[o]) return "Ungültiger Partner.";
+    if (to === G.cur || !G.players[to]) return "Ungültiger Partner.";
     if (!total(g) || !total(get)) return "Beide Seiten müssen etwas geben.";
-    const p = G.players[G.cur], q = G.players[o];
-    for (const r of RES) if ((g[r] || 0) > p.res[r] || (get[r] || 0) > q.res[r]) return "Nicht genug Karten für diesen Tausch.";
-    for (const r of RES) { p.res[r] += (get[r] || 0) - (g[r] || 0); q.res[r] += (g[r] || 0) - (get[r] || 0); }
-    log(G, G.cur, p.name + " tauscht mit " + q.name + ": " + fmtRes(g) + " gegen " + fmtRes(get) + ".");
+    for (const r of RES) if ((g[r] || 0) > G.players[G.cur].res[r]) return "Nicht genug Karten für dieses Angebot.";
+    G.offer = { from: G.cur, to, give: { ...zero(), ...g }, get: { ...zero(), ...get } };
+    G.offersMade++;
+    G.offerKeys.push(offerKey(G.offer));
+    G.phase = "offer";
+  },
+  respond(G, { accept }) {
+    if (G.phase !== "offer" || !G.offer) return "Es liegt kein Angebot vor.";
+    const o = G.offer;
+    G.offer = null; G.phase = "main";
+    if (!accept) {
+      // Absagen unter Bots nicht protokollieren – das wären sonst sehr viele Zeilen
+      if (!G.players[o.to].bot || !G.players[o.from].bot) log(G, o.to, G.players[o.to].name + " lehnt das Angebot von " + G.players[o.from].name + " ab.");
+      return;
+    }
+    const err = doTrade(G, o.to, o.give, o.get);
+    if (err) log(G, o.to, "Tausch nicht möglich: " + err);
   },
   end(G) {
     if (G.phase !== "main") return "Du kannst deinen Zug jetzt nicht beenden.";
-    G.turn++; G.devPlayed = 0; G.dice = null;
-    G.cur = (G.cur + 1) % G.players.length;
-    if (G.cur === G.setup.start) G.round++;
-    G.phase = "roll";
+    if (specialActive(G) && G.players.length > 1) {
+      G.sbQueue = [];
+      for (let k = 2; k < G.players.length; k++) G.sbQueue.push((G.cur + k) % G.players.length);
+      G.sb = (G.cur + 1) % G.players.length;
+      G.phase = "special";
+      return;
+    }
+    nextTurn(G);
+  },
+  sbDone(G) {
+    if (G.phase !== "special") return "Keine Sonder-Bauphase.";
+    if (G.sbQueue.length) G.sb = G.sbQueue.shift();
+    else nextTurn(G);
   }
 };
+const offerKey = o => [o.to, RES.map(r => o.give[r] || 0).join(""), RES.map(r => o.get[r] || 0).join("")].join(":");
+
+function doTrade(G, o, g, get) {
+  if (!G.rules.playerTrade) return "Handel mit Mitspielern ist ausgeschaltet.";
+  if (o === G.cur || !G.players[o]) return "Ungültiger Partner.";
+  if (!total(g) || !total(get)) return "Beide Seiten müssen etwas geben.";
+  const p = G.players[G.cur], q = G.players[o];
+  for (const r of RES) if ((g[r] || 0) > p.res[r] || (get[r] || 0) > q.res[r]) return "Nicht genug Karten für diesen Tausch.";
+  for (const r of RES) { p.res[r] += (get[r] || 0) - (g[r] || 0); q.res[r] += (g[r] || 0) - (get[r] || 0); }
+  log(G, G.cur, p.name + " tauscht mit " + q.name + ": " + fmtRes(g) + " gegen " + fmtRes(get) + ".");
+  G.lastTrade = { from: G.cur, to: o, n: G.log.length };
+  return null;
+}
+
+function freeBuilt(G) {
+  G.freeRoads--;
+  if (G.freeRoads <= 0 || (!roadSpots(G, G.cur).length && !shipSpots(G, G.cur).length)) { G.phase = G.resume || "main"; G.resume = null; G.freeRoads = 0; }
+}
 
 /** Kein Platz mehr für eine Startsiedlung (sehr kleine Insel)? Dann wird diese Gründung übersprungen. */
 function skipStuckSetup(G) {
   while (G.phase === "setup" && !settlementSpots(G, G.cur, true).length) {
     log(G, G.cur, G.players[G.cur].name + " findet keinen Platz mehr für eine Startsiedlung.");
     G.setup.step++;
-    if (G.setup.step >= G.setup.order.length) {
-      G.phase = "roll"; G.cur = G.setup.start; G.turn = 1; G.round = 0;
-      updateLongest(G);
-      return;
-    }
+    if (G.setup.step >= G.setup.order.length) { endSetup(G); return; }
     G.cur = G.setup.order[G.setup.step];
   }
 }
@@ -882,6 +1135,8 @@ function skipStuckSetup(G) {
 export function actors(G) {
   if (G.phase === "over") return [];
   if (G.phase === "discard" || G.phase === "gold") return Object.keys(G.pending).map(Number);
+  if (G.phase === "offer") return G.offer ? [G.offer.to] : [];
+  if (G.phase === "special") return [G.sb];
   return [G.cur];
 }
 
@@ -910,6 +1165,10 @@ function vertexScore(G, pi, v) {
   if (port === "any") s += 1.2;
   else if (port && prod[port] >= 4) s += 2.2;
   else if (port) s += 0.4;
+  if (G.rules.islandBonus && b.verts[v].island >= 0 && G.phase !== "setup") {
+    const isl = b.verts[v].island;
+    if (!(G.home[pi] || []).includes(isl) && !(G.islandsDone[pi] || []).includes(isl)) s += 3 * G.rules.islandBonus;
+  }
   return s * noise(p);
 }
 
@@ -918,7 +1177,7 @@ function goalOrder(G, pi) {
   const cs = citySpots(G, pi), ss = settlementSpots(G, pi, false);
   if (cs.length) out.push("city");
   if (ss.length) out.push("settlement");
-  if (!ss.length && piecesLeft(G, pi).settlement > 0 && roadTarget(G, pi)) out.push("road");
+  if (!ss.length && piecesLeft(G, pi).settlement > 0) { const t = routeTarget(G, pi); if (t) out.push(t.kind); }
   if (R.devCards && G.deck.length) out.push("dev");
   // Mit Städten zuerst, wenn Getreide/Erz-lastig
   const prod = production(G, pi);
@@ -929,34 +1188,41 @@ function goalOrder(G, pi) {
   return out;
 }
 
-/** Zielecke für neue Straßen: beste noch freie Ecke in ≤ 3 Schritten vom eigenen Netz */
-function roadTarget(G, pi) {
-  const b = board(G);
-  if (piecesLeft(G, pi).road <= 0) return null;
-  const start = new Set();
-  for (const [e, o] of Object.entries(G.roads)) if (o === pi) { const E = b.edges[e]; for (const v of [E.a, E.b]) { const bd = G.buildings[v]; if (!bd || bd.p === pi) start.add(v); } }
-  for (const [v, bd] of Object.entries(G.buildings)) if (bd.p === pi) start.add(+v);
-  const dist = new Map(), first = new Map(), q = [];
-  for (const v of start) { dist.set(v, 0); q.push(v); }
+/**
+ * Zielecke für neue Straßen oder Schiffe: beste noch freie Ecke in ≤ 3 Schritten vom eigenen Netz.
+ * Straßen- und Schiffswege werden getrennt verfolgt (Wechsel nur an eigenen Gebäuden).
+ * → { v, e (erste Kante), kind: "road" | "ship", d } oder null
+ */
+function routeTarget(G, pi, only) {
+  const b = board(G), R = G.rules, left = piecesLeft(G, pi);
+  const canRoad = left.road > 0 && only !== "ship", canShip = R.ships && left.ship > 0 && only !== "road";
+  if (!canRoad && !canShip) return null;
+  const pe = pirateEdges(G);
+  const seen = new Map(), q = [];
+  const push = (v, m, d, first) => { const k = v + "|" + m; if (seen.has(k)) return; seen.set(k, { v, m, d, first }); q.push(k); };
+  const ownB = v => { const bd = G.buildings[v]; return bd && bd.p === pi; };
+  const blocked = v => { const bd = G.buildings[v]; return bd && bd.p !== pi; };
+  for (const [v, bd] of Object.entries(G.buildings)) if (bd.p === pi) { if (canRoad) push(+v, "road", 0, null); if (canShip) push(+v, "ship", 0, null); }
+  for (const [e, o] of Object.entries(G.roads)) if (o === pi && canRoad) for (const v of [b.edges[e].a, b.edges[e].b]) if (!blocked(v)) push(v, "road", 0, null);
+  for (const [e, o] of Object.entries(G.ships)) if (o === pi && canShip) for (const v of [b.edges[e].a, b.edges[e].b]) if (!blocked(v)) push(v, "ship", 0, null);
   while (q.length) {
-    const v = q.shift(), d = dist.get(v);
-    if (d >= 3) continue;
-    const bd = G.buildings[v];
-    if (bd && bd.p !== pi) continue;
-    for (const e of b.verts[v].edges) {
-      if (G.roads[e] != null) continue;
-      const E = b.edges[e], w = E.a === v ? E.b : E.a;
-      if (dist.has(w)) continue;
-      dist.set(w, d + 1);
-      first.set(w, d === 0 ? e : first.get(v));
-      q.push(w);
+    const st = seen.get(q.shift());
+    if (st.d >= (st.m === "ship" ? 6 : 3)) continue;
+    if (st.d > 0 && blocked(st.v)) continue;
+    for (const e of b.verts[st.v].edges) {
+      if (occupied(G, e)) continue;
+      const E = b.edges[e];
+      if (st.m === "road" && !E.hexes.length) continue;
+      if (st.m === "ship" && (!E.seas.length || pe.includes(e))) continue;
+      const w = E.a === st.v ? E.b : E.a;
+      push(w, st.m, st.d + 1, st.first || { e, kind: st.m });
     }
   }
   let best = null, bs = 0;
-  for (const [v, d] of dist) {
-    if (d === 0 || !spacingOk(G, b, v)) continue;
-    const s = vertexScore(G, pi, v) / (1 + 0.6 * (d - 1));
-    if (s > bs) { bs = s; best = { v, e: first.get(v), d }; }
+  for (const st of seen.values()) {
+    if (st.d === 0 || !st.first || !spacingOk(G, b, st.v) || ownB(st.v)) continue;
+    const s = vertexScore(G, pi, st.v) / (1 + (st.m === "ship" ? 0.35 : 0.6) * (st.d - 1));
+    if (s > bs) { bs = s; best = { v: st.v, e: st.first.e, kind: st.first.kind, d: st.d }; }
   }
   return best;
 }
@@ -976,11 +1242,11 @@ function tradePlan(G, pi, goal) {
   const trades = [];
   for (const r of RES) {
     for (let k = 0; k < (miss[r] || 0); k++) {
-      let src = null, bestSpare = 0;
+      let src = null, bestSpare = -1;
       for (const g of RES) {
         if (g === r) continue;
         const k2 = rate(G, pi, g), spare = have[g] - (cost[g] || 0);
-        if (spare >= k2 && spare - k2 >= bestSpare - 99 && (!src || spare > bestSpare)) { src = g; bestSpare = spare; }
+        if (spare >= k2 && spare > bestSpare) { src = g; bestSpare = spare; }
       }
       if (!src || !bankHas(G, r)) return null;
       have[src] -= rate(G, pi, src); have[r]++;
@@ -1001,9 +1267,9 @@ function valueWeights(G, pi) {
   return w;
 }
 
-/** Bot bewertet ein Handelsangebot des aktuellen Spielers. Gibt true zurück, wenn er annimmt. */
+/** Bot bewertet ein Handelsangebot des Spielers am Zug. true = nimmt an. */
 export function botAccepts(G, bi, offer) {
-  // offer: { give (vom Anbieter an Bot), get (vom Bot an Anbieter) }
+  // offer: { give (vom Anbieter an den Bot), get (vom Bot an den Anbieter) }
   const bot = G.players[bi];
   for (const r of RES) if ((offer.get[r] || 0) > bot.res[r]) return false;
   if (vp(G, G.cur, false) >= G.rules.vpToWin - 2 && bot.level !== "easy") return false;
@@ -1012,6 +1278,34 @@ export function botAccepts(G, bi, offer) {
   for (const r of RES) { gain += (offer.give[r] || 0) * w[r]; loss += (offer.get[r] || 0) * w[r]; }
   const margin = bot.level === "easy" ? -0.2 : 0.15;
   return gain > loss + margin;
+}
+
+/** Tauschangebot eines Bots an einen Mitspieler (oder null) */
+function makeOffer(G, pi) {
+  const R = G.rules, p = G.players[pi];
+  if (!R.playerTrade || G.offersMade >= 3) return null;
+  const goals = goalOrder(G, pi);
+  for (const g of goals.slice(0, 2)) {
+    const miss = needFor(G, pi, g), cost = R.costs[g];
+    const nMiss = total(miss);
+    if (!nMiss || nMiss > 2) continue;
+    const want = RES.find(r => miss[r]);
+    // Überschuss, den der Bot für dieses Ziel nicht braucht
+    const spare = RES.filter(r => r !== want && !miss[r] && p.res[r] - (cost[r] || 0) >= 1)
+      .sort((a, c) => (p.res[c] - (cost[c] || 0)) - (p.res[a] - (cost[a] || 0)));
+    if (!spare.length) continue;
+    const partners = G.players.map((o, i) => i).filter(i => i !== pi && G.players[i].res[want] > 0
+      && (R.botOffers || G.players[i].bot) && vp(G, i, false) < R.vpToWin - 2);
+    shuffle(partners);
+    for (const to of partners) {
+      if (G.offerKeys.some(k => k.split(":")[0] === String(to))) continue;   // jeden Mitspieler höchstens einmal pro Zug fragen
+      const s = spare[0], amt = p.res[s] - (cost[s] || 0) >= 3 ? 2 : 1;
+      const give = zero(), get = zero();
+      give[s] = amt; get[want] = 1;
+      return { type: "propose", to, give, get };
+    }
+  }
+  return null;
 }
 
 function chooseDiscard(G, pi, n) {
@@ -1028,20 +1322,26 @@ function chooseDiscard(G, pi, n) {
 
 function chooseRobber(G, pi) {
   const b = board(G), leaderVp = Math.max(...G.players.map((_, i) => i === pi ? 0 : vp(G, i, false)));
+  const weight = o => 1 + vp(G, o, false) / G.rules.vpToWin + (vp(G, o, false) === leaderVp ? 0.5 : 0);
   let best = null, bv = -Infinity;
-  for (const h of robberSpots(G)) {
+  if (G.rules.robber) for (const h of robberSpots(G)) {
     const hex = b.hexes[h];
     let v = 0;
     for (const vi of hex.verts) {
       const bd = G.buildings[vi];
       if (!bd) continue;
       if (bd.p === pi) { v -= 50; continue; }
-      const ov = vp(G, bd.p, false);
-      v += pips(hex.n) * (bd.city ? 2 : 1) * (1 + ov / G.rules.vpToWin + (ov === leaderVp ? 0.5 : 0));
+      v += pips(hex.n) * (bd.city ? 2 : 1) * weight(bd.p);
       if (handSize(G.players[bd.p]) > 0) v += 0.8;
     }
     v *= noise(G.players[pi]);
-    if (v > bv) { bv = v; best = h; }
+    if (v > bv) { bv = v; best = { type: "robber", hex: h }; }
+  }
+  for (const s of pirateSpots(G)) {
+    let v = 0;
+    for (const e of b.sea[s].edges) { const o = G.ships[e]; if (o == null) continue; v += o === pi ? -6 : 1.5 * weight(o); }
+    if (pirateTargets(G, s).length) v += 1;
+    if (v > bv) { bv = v; best = { type: "robber", pirate: s }; }
   }
   return best;
 }
@@ -1059,7 +1359,7 @@ function bestRoadFrom(G, pi, v) {
   return best;
 }
 
-/** Nächste Aktion eines Bots (oder null). `pi` = welcher Bot (bei Abgeben/Goldfluss nicht unbedingt G.cur). */
+/** Nächste Aktion eines Bots (oder null). `pi` = welcher Bot (bei Abgeben/Goldfluss/Angebot/Sonder-Bauphase nicht unbedingt G.cur). */
 export function botAction(G, pi) {
   const p = G.players[pi], b = board(G);
   switch (G.phase) {
@@ -1083,14 +1383,15 @@ export function botAction(G, pi) {
       }
       return { type: "gold", p: pi, res };
     }
-    case "robber": return { type: "robber", hex: chooseRobber(G, pi) };
+    case "offer": return { type: "respond", accept: botAccepts(G, pi, { give: G.offer.give, get: G.offer.get }) };
+    case "robber": return chooseRobber(G, pi);
     case "steal": {
-      const t = stealTargets(G, G.robber).sort((a, c) => vp(G, c, false) - vp(G, a, false) || handSize(G.players[c]) - handSize(G.players[a]));
+      const t = currentStealTargets(G).sort((a, c) => vp(G, c, false) - vp(G, a, false) || handSize(G.players[c]) - handSize(G.players[a]));
       return { type: "steal", target: t[0] };
     }
     case "roadBuilding": {
-      const t = roadTarget(G, pi);
-      if (t && roadSpots(G, pi).includes(t.e)) return { type: "road", e: t.e };
+      const t = routeTarget(G, pi);
+      if (t) return { type: t.kind, e: t.e };
       const any = roadSpots(G, pi);
       if (any.length && p.level !== "easy") {
         // Für die Längste Straße: Straße, die am meisten Länge bringt
@@ -1109,9 +1410,23 @@ export function botAction(G, pi) {
       }
       return { type: "roll" };
     }
+    case "special": return botSpecial(G, pi);
     case "main": return botMain(G, pi);
   }
   return null;
+}
+
+/** Sonder-Bauphase: nur bauen oder Karten kaufen, kein Handel */
+function botSpecial(G, pi) {
+  const p = G.players[pi], R = G.rules;
+  for (const g of goalOrder(G, pi)) {
+    if (!canAfford(p, R.costs[g])) continue;
+    if (g === "city") return { type: "city", v: citySpots(G, pi).map(v => [v, vertexScore(G, pi, v)]).sort((a, c) => c[1] - a[1])[0][0] };
+    if (g === "settlement") return { type: "settlement", v: settlementSpots(G, pi, false).map(v => [v, vertexScore(G, pi, v)]).sort((a, c) => c[1] - a[1])[0][0] };
+    if (g === "road" || g === "ship") { const t = routeTarget(G, pi, g); if (t) return { type: g, e: t.e }; }
+    if (g === "dev" && handSize(p) > R.discardLimit) return { type: "buyDev" };
+  }
+  return { type: "sbDone" };
 }
 
 function botMain(G, pi) {
@@ -1120,7 +1435,8 @@ function botMain(G, pi) {
   // Entwicklungskarten
   if (dev.includes("monopoly")) {
     let best = null, bn = 0;
-    for (const r of RES) { const n = G.players.reduce((s, o, i) => s + (i === pi ? 0 : o.res[r]), 0); const w = valueWeights(G, pi)[r]; if (n * w > bn) { bn = n * w; best = r; } }
+    const w = valueWeights(G, pi);
+    for (const r of RES) { const n = G.players.reduce((s, o, i) => s + (i === pi ? 0 : o.res[r]), 0); if (n * w[r] > bn) { bn = n * w[r]; best = r; } }
     if (bn >= 3.5) return { type: "playDev", card: "monopoly", res: best };
   }
   if (dev.includes("knight")) {
@@ -1130,7 +1446,7 @@ function botMain(G, pi) {
     if (hurt || armyGain) return { type: "playDev", card: "knight" };
   }
   const goals = goalOrder(G, pi);
-  if (dev.includes("road") && roadTarget(G, pi) && !settlementSpots(G, pi, false).length) return { type: "playDev", card: "road" };
+  if (dev.includes("road") && routeTarget(G, pi) && !settlementSpots(G, pi, false).length) return { type: "playDev", card: "road" };
   if (dev.includes("plenty")) {
     for (const g of goals) {
       const miss = needFor(G, pi, g);
@@ -1154,19 +1470,22 @@ function botMain(G, pi) {
         const best = settlementSpots(G, pi, false).map(v => [v, vertexScore(G, pi, v)]).sort((a, c) => c[1] - a[1])[0];
         return { type: "settlement", v: best[0] };
       }
-      if (g === "road") { const t = roadTarget(G, pi); if (t) return { type: "road", e: t.e }; }
+      if (g === "road" || g === "ship") { const t = routeTarget(G, pi, g); if (t) return { type: g, e: t.e }; }
       if (g === "dev") return { type: "buyDev" };
     }
   }
-  // Tauschen, wenn ein Ziel damit komplett wird (nur die ersten zwei Ziele)
+  // Tauschangebot an Mitspieler (besser als die Bank)
+  const offer = makeOffer(G, pi);
+  if (offer) return offer;
+  // Bank-Tausch, wenn ein Ziel damit komplett wird (nur die ersten zwei Ziele)
   for (const g of goals.slice(0, 2)) {
     const plan = tradePlan(G, pi, g);
     if (plan && plan.length && plan.length <= 2) return { type: "bank", give: plan[0].give, get: plan[0].get };
   }
   // Zu viele Karten? Abbauen, bevor die 7 kommt
   if (handSize(p) > R.discardLimit) {
-    const t = roadTarget(G, pi);
-    if (t && canAfford(p, R.costs.road)) return { type: "road", e: t.e };
+    const t = routeTarget(G, pi);
+    if (t && canAfford(p, R.costs[t.kind])) return { type: t.kind, e: t.e };
     if (R.devCards && G.deck.length && canAfford(p, R.costs.dev)) return { type: "buyDev" };
     for (const g of goals) { const plan = tradePlan(G, pi, g); if (plan && plan.length) return { type: "bank", give: plan[0].give, get: plan[0].get }; }
   }
