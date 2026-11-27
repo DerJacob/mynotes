@@ -67,6 +67,8 @@ export const DEFAULT_RULES = {
   shipMove: true,             // ein offenes Schiff pro Zug versetzen
   pirate: false,              // Pirat auf dem Meer
   islandBonus: 0,             // Siegpunkte für die erste Siedlung auf einer fremden Insel
+  distanceRule: "normal",     // normal = keine Siedlung direkt neben einer anderen | off = nur die Ecke muss frei sein
+  roadCapture: 0,             // so viele Ritterkarten auf einmal ausspielen, um eine fremde Straße zu kapern (0 = aus)
   costs: {
     road:       { wood: 1, brick: 1 },
     ship:       { wood: 1, sheep: 1 },
@@ -123,6 +125,8 @@ export function normalizeRules(r) {
   out.shipMove = out.shipMove !== false;
   out.pirate = !!out.pirate && out.ships;
   out.islandBonus = clampInt(out.islandBonus, 0, 5, 0);
+  out.distanceRule = out.distanceRule === "off" ? "off" : "normal";
+  out.roadCapture = clampInt(out.roadCapture, 0, 10, 0);
   out.costs = {};
   for (const k of Object.keys(d.costs)) {
     const src = (r.costs && r.costs[k]) || d.costs[k];
@@ -443,7 +447,7 @@ function freshState(G) {
   };
   for (const [k, v] of Object.entries(defaults)) if (G[k] === undefined) G[k] = v;
 }
-export function newGame({ map, rules, players }) {
+export function newGame({ map, rules, players, start: startAt }) {
   rules = normalizeRules(rules);
   const n = players.length;
   const G = {
@@ -475,7 +479,7 @@ export function newGame({ map, rules, players }) {
     for (const k of DEV) for (let i = 0; i < rules.deck[k]; i++) G.deck.push(k);
     shuffle(G.deck);
   }
-  const start = Math.floor(rnd() * n);
+  const start = Number.isInteger(startAt) && startAt >= 0 && startAt < n ? startAt : Math.floor(rnd() * n);
   const order = [];
   for (let i = 0; i < n; i++) order.push((start + i) % n);
   for (let i = n - 1; i >= 0; i--) order.push((start + i) % n);
@@ -497,6 +501,8 @@ export function revive(G) {
 // Hilfen
 // ---------------------------------------------------------------------
 function log(G, p, text) { G.log.push({ p, text, t: G.turn }); if (G.log.length > 250) G.log.splice(0, G.log.length - 250); }
+/** Ereignis für Animationen und Töne (wird bei jeder Aktion neu gefüllt) */
+function fx(G, e) { (G.fx || (G.fx = [])).push(e); }
 function give(G, p, r, n) {
   if (G.bank) n = Math.min(n, G.bank[r]);
   if (n <= 0) return 0;
@@ -567,6 +573,7 @@ export function production(G, pi) {
 // ---------------------------------------------------------------------
 function spacingOk(G, b, v) {
   if (!b.verts[v].hexes.length || G.buildings[v]) return false;
+  if (G.rules.distanceRule === "off") return true;
   for (const w of b.verts[v].adj) if (G.buildings[w]) return false;
   return true;
 }
@@ -681,6 +688,33 @@ export function playableDev(G, pi) {
   return [...out];
 }
 
+/** Ritterkarten, die jetzt ausgespielt werden dürften */
+export function playableKnights(G, pi) {
+  const R = G.rules;
+  return G.players[pi].dev.filter(d => d.t === "knight" && (R.devSameTurn || d.turn < G.turn)).length;
+}
+/** Fremde Straßen, die mit Rittern gekapert werden können (Hausregel) */
+export function captureSpots(G, pi) {
+  const R = G.rules, N = R.roadCapture;
+  if (!N || pi !== G.cur || G.phase !== "main" || G.devPlayed >= R.devPerTurn) return [];
+  if (playableKnights(G, pi) < N || piecesLeft(G, pi).road <= 0) return [];
+  const b = board(G), out = [];
+  for (const [e, o] of Object.entries(G.roads)) {
+    if (o === pi) continue;
+    const E = b.edges[e];
+    // Straßen direkt an Siedlungen/Städten ihres Besitzers sind geschützt
+    if ([E.a, E.b].some(v => G.buildings[v] && G.buildings[v].p === o)) continue;
+    const linked = [E.a, E.b].some(v => {
+      const bd = G.buildings[v];
+      if (bd && bd.p === pi) return true;
+      if (bd) return false;
+      return b.verts[v].edges.some(e2 => e2 !== +e && G.roads[e2] === pi);
+    });
+    if (linked) out.push(+e);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------
 // Längste Handelsstraße (Straßen + Schiffe) & Größte Rittermacht
 // ---------------------------------------------------------------------
@@ -725,6 +759,7 @@ function updateLongest(G) {
   }
   G.longest = holder == null ? null : { p: holder, len: lens[holder] };
   if (holder !== old) {
+    if (holder != null) fx(G, { k: "longest", p: holder });
     if (holder != null) log(G, holder, G.players[holder].name + " hat jetzt die Längste Handelsstraße (" + lens[holder] + ").");
     else if (old != null) log(G, old, "Die Längste Handelsstraße ist frei.");
   }
@@ -735,6 +770,7 @@ function updateArmy(G, pi) {
   if (k < G.rules.largestArmyMin) return;
   if (!G.army || (G.army.p !== pi && k > G.army.size)) {
     G.army = { p: pi, size: k };
+    fx(G, { k: "army", p: pi });
     log(G, pi, G.players[pi].name + " hat jetzt die Größte Rittermacht (" + k + ").");
   } else if (G.army.p === pi) G.army.size = k;
 }
@@ -745,6 +781,7 @@ function islandCheck(G, pi, v) {
   if (home.includes(isl) || done.includes(isl)) return;
   done.push(isl);
   G.islandVP[pi] = (G.islandVP[pi] || 0) + R.islandBonus;
+  fx(G, { k: "island", p: pi });
   log(G, pi, G.players[pi].name + " besiedelt eine neue Insel: +" + R.islandBonus + " Siegpunkte!");
 }
 
@@ -752,7 +789,8 @@ function islandCheck(G, pi, v) {
 // Aktionen: act(G, a) → null oder Fehlertext
 // ---------------------------------------------------------------------
 export function act(G, a) {
-  if (G.phase === "over") return "Das Spiel ist vorbei.";
+  if (G.phase === "over" && a.type !== "continue") return "Das Spiel ist vorbei.";
+  G.fx = [];
   const fn = ACTIONS[a.type];
   if (!fn) return "Unbekannte Aktion";
   const err = fn(G, a);
@@ -761,9 +799,11 @@ export function act(G, a) {
 }
 
 function checkWin(G) {
-  if (G.phase === "setup" || G.phase === "over" || G.phase === "special") return;   // gewonnen wird nur im eigenen Zug
+  if (G.phase === "setup" || G.phase === "over" || G.phase === "special" || G.endless) return;   // gewonnen wird nur im eigenen Zug
   if (vp(G, G.cur) >= G.rules.vpToWin) {
+    G.overFrom = G.phase;
     G.phase = "over"; G.winner = G.cur; G.ended = Date.now();
+    fx(G, { k: "win", p: G.cur });
     log(G, G.cur, G.players[G.cur].name + " gewinnt mit " + vp(G, G.cur) + " Siegpunkten!");
   }
 }
@@ -783,7 +823,7 @@ function rollDice(G) {
 function produce(G, sum) {
   const b = board(G);
   const demand = {}; for (const r of RES) demand[r] = new Map();
-  const gold = {};
+  const gold = {}, flows = [];
   for (const hex of b.hexes) {
     if (hex.n !== sum || hex.i === G.robber) continue;
     const res = TERRAIN[hex.t] && TERRAIN[hex.t].res;
@@ -793,7 +833,7 @@ function produce(G, sum) {
       if (!bd) continue;
       const amt = bd.city ? G.rules.cityYield : 1;
       if (res === "any") gold[bd.p] = (gold[bd.p] || 0) + amt;
-      else demand[res].set(bd.p, (demand[res].get(bd.p) || 0) + amt);
+      else { demand[res].set(bd.p, (demand[res].get(bd.p) || 0) + amt); flows.push({ p: bd.p, r: res, n: amt, hex: hex.i, v }); }
     }
   }
   const got = G.players.map(() => zero());
@@ -806,6 +846,8 @@ function produce(G, sum) {
     else log(G, null, "Die Bank hat nicht genug " + RES_NAME[r] + " – niemand bekommt davon etwas.");
   }
   got.forEach((g, i) => { if (total(g)) log(G, i, G.players[i].name + " erhält " + fmtRes(g) + "."); });
+  const left = got.map(g => ({ ...g }));
+  for (const f of flows) { const n = Math.min(f.n, left[f.p][f.r]); if (n > 0) { left[f.p][f.r] -= n; fx(G, { k: "gain", p: f.p, r: f.r, n, hex: f.hex }); } }
   const pend = {};
   for (const [p, n] of Object.entries(gold)) pend[p] = n;
   return pend;
@@ -824,6 +866,7 @@ function nextTurn(G) {
   G.phase = "roll";
   G.shipMoved = false; G.shipsNew = []; G.offersMade = 0; G.offerKeys = []; G.offer = null;
   G.sb = null; G.sbQueue = [];
+  fx(G, { k: "turn", p: G.cur });
 }
 
 function endSetup(G) {
@@ -854,17 +897,19 @@ const ACTIONS = {
       const got = zero();
       for (const h of b.verts[v].hexes) {
         const res = TERRAIN[b.hexes[h].t].res;
-        if (res === "any") { const r = RES[Math.floor(rnd() * 5)]; got[r] += give(G, p, r, 1); }
-        else if (res) got[res] += give(G, p, res, 1);
+        if (res === "any") { const r = RES[Math.floor(rnd() * 5)]; if (give(G, p, r, 1)) { got[r]++; fx(G, { k: "gain", p: G.cur, r, n: 1, hex: h }); } }
+        else if (res && give(G, p, res, 1)) { got[res]++; fx(G, { k: "gain", p: G.cur, r: res, n: 1, hex: h }); }
       }
       if (total(got)) log(G, G.cur, p.name + " erhält " + fmtRes(got) + ".");
     }
+    fx(G, { k: "build", what: "settlement", i: v, p: G.cur });
     log(G, G.cur, p.name + " gründet eine Siedlung.");
   },
   setupRoad(G, { e }) {
     if (G.phase !== "setup" || G.setup.need !== "road") return "Gerade keine Straße dran.";
     if (!roadSpots(G, G.cur).includes(e)) return "Die Straße muss an deiner neuen Siedlung liegen.";
     G.roads[e] = G.cur;
+    fx(G, { k: "build", what: "road", i: e, p: G.cur });
     G.setup.step++; G.setup.need = "settlement"; G.setup.last = null;
     if (G.setup.step >= G.setup.order.length) endSetup(G);
     else { G.cur = G.setup.order[G.setup.step]; skipStuckSetup(G); }
@@ -876,6 +921,7 @@ const ACTIONS = {
     G.dice = d;
     const sum = d[0] + d[1];
     G.stats.rolls[sum]++;
+    fx(G, { k: "roll", d, sum });
     log(G, G.cur, G.players[G.cur].name + " würfelt " + sum + ".");
     if (sum === 7) {
       G.pending = {};
@@ -894,6 +940,7 @@ const ACTIONS = {
     if (total(res) !== G.pending[p]) return "Du musst genau " + G.pending[p] + " Karten abgeben.";
     for (const r of RES) if ((res[r] || 0) > pl.res[r] || (res[r] || 0) < 0) return "So viele Karten hast du nicht.";
     payBank(G, pl, res);
+    fx(G, { k: "discard", p, res: { ...res } });
     log(G, p, pl.name + " gibt " + G.pending[p] + " Karten ab.");
     delete G.pending[p];
     if (!Object.keys(G.pending).length) startRobber(G, "main");
@@ -902,7 +949,7 @@ const ACTIONS = {
     if (G.phase !== "gold" || !G.pending[p]) return "Keine Goldfluss-Wahl offen.";
     if (total(res) !== G.pending[p]) return "Wähle genau " + G.pending[p] + " Rohstoffe.";
     for (const r of RES) if ((res[r] || 0) < 0 || !bankHas(G, r, res[r] || 0)) return "Die Bank hat nicht genug " + RES_NAME[r] + ".";
-    for (const r of RES) if (res[r]) give(G, G.players[p], r, res[r]);
+    for (const r of RES) if (res[r]) { give(G, G.players[p], r, res[r]); fx(G, { k: "gain", p, r, n: res[r], bank: true }); }
     log(G, p, G.players[p].name + " nimmt aus dem Goldfluss " + fmtRes(res) + ".");
     delete G.pending[p];
     if (!Object.keys(G.pending).length) G.phase = "main";
@@ -912,12 +959,14 @@ const ACTIONS = {
     let t;
     if (pirate != null) {
       if (!pirateSpots(G).includes(pirate)) return "Dorthin darf der Pirat nicht.";
+      fx(G, { k: "pirate", from: G.pirate, to: pirate });
       G.pirate = pirate; G.thief = "pirate";
       t = pirateTargets(G, pirate);
       log(G, G.cur, G.players[G.cur].name + " versetzt den Piraten.");
     } else {
       if (!G.rules.robber) return "Ohne Räuber – versetze den Piraten.";
       if (!robberSpots(G).includes(hex)) return "Dorthin darf der Räuber nicht.";
+      fx(G, { k: "robber", from: G.robber, to: hex });
       G.robber = hex; G.thief = "robber";
       t = stealTargets(G, hex);
       log(G, G.cur, G.players[G.cur].name + " versetzt den Räuber.");
@@ -935,6 +984,7 @@ const ACTIONS = {
     const r = pool[Math.floor(rnd() * pool.length)];
     victim.res[r]--; G.players[G.cur].res[r]++;
     G.lastSteal = { from: target, to: G.cur, r, n: G.log.length };
+    fx(G, { k: "steal", from: target, to: G.cur, r });
     log(G, G.cur, G.players[G.cur].name + (G.thief === "pirate" ? " kapert bei " : " raubt ") + victim.name + " eine Karte.");
     G.phase = G.resume || "main"; G.resume = null;
   },
@@ -945,8 +995,9 @@ const ACTIONS = {
     const p = G.players[who], cost = G.rules.costs.road;
     if (!free && !canAfford(p, cost)) return "Dir fehlen Rohstoffe für eine Straße.";
     if (!roadSpots(G, who).includes(e)) return "Hier kannst du keine Straße bauen.";
-    if (!free) payBank(G, p, cost);
+    if (!free) { payBank(G, p, cost); fx(G, { k: "pay", p: who, cost, at: { edge: e } }); }
     G.roads[e] = who;
+    fx(G, { k: "build", what: "road", i: e, p: who });
     log(G, who, p.name + " baut eine Straße.");
     updateLongest(G);
     if (free) freeBuilt(G);
@@ -959,8 +1010,9 @@ const ACTIONS = {
     const p = G.players[who], cost = G.rules.costs.ship;
     if (!free && !canAfford(p, cost)) return "Dir fehlen Rohstoffe für ein Schiff.";
     if (!shipSpots(G, who).includes(e)) return "Hier kannst du kein Schiff bauen.";
-    if (!free) payBank(G, p, cost);
+    if (!free) { payBank(G, p, cost); fx(G, { k: "pay", p: who, cost, at: { edge: e } }); }
     G.ships[e] = who;
+    fx(G, { k: "build", what: "ship", i: e, p: who });
     G.shipsNew.push(e);
     log(G, who, p.name + " baut ein Schiff.");
     updateLongest(G);
@@ -972,6 +1024,7 @@ const ACTIONS = {
     delete G.ships[from];
     G.ships[to] = G.cur;
     G.shipMoved = true;
+    fx(G, { k: "move", from, to, p: G.cur });
     G.shipsNew.push(to);
     log(G, G.cur, G.players[G.cur].name + " versetzt ein Schiff.");
     updateLongest(G);
@@ -987,7 +1040,9 @@ const ACTIONS = {
     if (!canAfford(p, cost)) return "Dir fehlen Rohstoffe für eine Siedlung.";
     if (!settlementSpots(G, who, false).includes(v)) return "Hier darf keine Siedlung stehen.";
     payBank(G, p, cost);
+    fx(G, { k: "pay", p: who, cost, at: { vert: v } });
     G.buildings[v] = { p: who, city: false };
+    fx(G, { k: "build", what: "settlement", i: v, p: who });
     log(G, who, p.name + " baut eine Siedlung.");
     islandCheck(G, who, v);
     updateLongest(G);   // kann fremde Straßen unterbrechen
@@ -999,7 +1054,9 @@ const ACTIONS = {
     if (!canAfford(p, cost)) return "Dir fehlen Rohstoffe für eine Stadt.";
     if (!citySpots(G, who).includes(v)) return "Hier kannst du keine Stadt bauen.";
     payBank(G, p, cost);
+    fx(G, { k: "pay", p: who, cost, at: { vert: v } });
     G.buildings[v].city = true;
+    fx(G, { k: "build", what: "city", i: v, p: who });
     log(G, who, p.name + " baut eine Stadt.");
   },
   buyDev(G) {
@@ -1010,6 +1067,8 @@ const ACTIONS = {
     const p = G.players[who], cost = G.rules.costs.dev;
     if (!canAfford(p, cost)) return "Dir fehlen Rohstoffe für eine Entwicklungskarte.";
     payBank(G, p, cost);
+    fx(G, { k: "pay", p: who, cost, at: { bank: true } });
+    fx(G, { k: "dev", p: who });
     const t = G.deck.pop();
     // In der Sonder-Bauphase gekaufte Karten zählen als „vor dem eigenen nächsten Zug gekauft“
     p.dev.push({ t, turn: G.phase === "special" ? G.turn : G.turn });
@@ -1029,6 +1088,7 @@ const ACTIONS = {
     if (card === "monopoly" && !RES.includes(res)) return "Wähle einen Rohstoff.";
     p.dev.splice(idx, 1);
     G.devPlayed++;
+    fx(G, { k: "play", p: G.cur, card });
     log(G, G.cur, p.name + " spielt „" + DEV_NAME[card] + "“.");
     if (card === "knight") {
       p.knights++;
@@ -1039,11 +1099,11 @@ const ACTIONS = {
       G.freeRoads = Math.min(2, left.road + left.ship);
       G.resume = G.phase; G.phase = "roadBuilding";
     } else if (card === "plenty") {
-      for (const r of res) give(G, p, r, 1);
+      for (const r of res) if (give(G, p, r, 1)) fx(G, { k: "gain", p: G.cur, r, n: 1, bank: true });
       log(G, G.cur, p.name + " nimmt " + res.map(r => RES_NAME[r]).join(" und ") + ".");
     } else if (card === "monopoly") {
       let n = 0;
-      G.players.forEach((o, i) => { if (i !== G.cur) { n += o.res[res]; p.res[res] += o.res[res]; o.res[res] = 0; } });
+      G.players.forEach((o, i) => { if (i !== G.cur) { if (o.res[res]) fx(G, { k: "take", from: i, to: G.cur, r: res, n: o.res[res] }); n += o.res[res]; p.res[res] += o.res[res]; o.res[res] = 0; } });
       log(G, G.cur, p.name + " bekommt " + n + "× " + RES_NAME[res] + ".");
     }
   },
@@ -1055,6 +1115,7 @@ const ACTIONS = {
     if (!bankHas(G, get)) return "Die Bank hat kein " + RES_NAME[get] + " mehr.";
     p.res[g] -= k; if (G.bank) G.bank[g] += k;
     give(G, p, get, 1);
+    fx(G, { k: "bank", p: G.cur, give: g, n: k, get });
     log(G, G.cur, p.name + " tauscht " + k + " " + RES_NAME[g] + " gegen 1 " + RES_NAME[get] + ".");
   },
   trade(G, { with: o, give: g, get }) {
@@ -1072,6 +1133,7 @@ const ACTIONS = {
     G.offersMade++;
     G.offerKeys.push(offerKey(G.offer));
     G.phase = "offer";
+    fx(G, { k: "offer", from: G.cur, to });
   },
   respond(G, { accept }) {
     if (G.phase !== "offer" || !G.offer) return "Es liegt kein Angebot vor.";
@@ -1092,14 +1154,35 @@ const ACTIONS = {
       for (let k = 2; k < G.players.length; k++) G.sbQueue.push((G.cur + k) % G.players.length);
       G.sb = (G.cur + 1) % G.players.length;
       G.phase = "special";
+      fx(G, { k: "turn", p: G.sb, special: true });
       return;
     }
     nextTurn(G);
   },
   sbDone(G) {
     if (G.phase !== "special") return "Keine Sonder-Bauphase.";
-    if (G.sbQueue.length) G.sb = G.sbQueue.shift();
+    if (G.sbQueue.length) { G.sb = G.sbQueue.shift(); fx(G, { k: "turn", p: G.sb, special: true }); }
     else nextTurn(G);
+  },
+  capture(G, { e }) {
+    const N = G.rules.roadCapture;
+    if (!captureSpots(G, G.cur).includes(e)) return "Diese Straße kannst du nicht kapern.";
+    const p = G.players[G.cur], from = G.roads[e];
+    for (let k = 0; k < N; k++) p.dev.splice(p.dev.findIndex(d => d.t === "knight" && (G.rules.devSameTurn || d.turn < G.turn)), 1);
+    p.knights += N;
+    G.devPlayed++;
+    G.roads[e] = G.cur;
+    fx(G, { k: "capture", p: G.cur, from, e });
+    log(G, G.cur, p.name + " kapert mit " + N + " Rittern eine Straße von " + G.players[from].name + "!");
+    updateArmy(G, G.cur);
+    updateLongest(G);
+  },
+  /** Nach dem Sieg einfach weiterspielen (ohne neuen Sieger) */
+  continue(G) {
+    if (G.phase !== "over") return "Das Spiel läuft noch.";
+    G.endless = true;
+    G.phase = G.overFrom || "main";
+    log(G, null, "Es wird weitergespielt.");
   }
 };
 const offerKey = o => [o.to, RES.map(r => o.give[r] || 0).join(""), RES.map(r => o.get[r] || 0).join("")].join(":");
@@ -1111,6 +1194,7 @@ function doTrade(G, o, g, get) {
   const p = G.players[G.cur], q = G.players[o];
   for (const r of RES) if ((g[r] || 0) > p.res[r] || (get[r] || 0) > q.res[r]) return "Nicht genug Karten für diesen Tausch.";
   for (const r of RES) { p.res[r] += (get[r] || 0) - (g[r] || 0); q.res[r] += (g[r] || 0) - (get[r] || 0); }
+  fx(G, { k: "trade", a: G.cur, b: o, give: { ...g }, get: { ...get } });
   log(G, G.cur, p.name + " tauscht mit " + q.name + ": " + fmtRes(g) + " gegen " + fmtRes(get) + ".");
   G.lastTrade = { from: G.cur, to: o, n: G.log.length };
   return null;
@@ -1444,6 +1528,17 @@ function botMain(G, pi) {
     const hurt = G.robber >= 0 && b.hexes[G.robber].verts.some(v => G.buildings[v] && G.buildings[v].p === pi);
     const armyGain = (!G.army || G.army.p !== pi) && p.knights + 1 >= R.largestArmyMin && (!G.army || p.knights + 1 > G.army.size);
     if (hurt || armyGain) return { type: "playDev", card: "knight" };
+  }
+  const cap = captureSpots(G, pi);
+  if (cap.length && p.level !== "easy") {
+    // Kapern, wenn es die Längste Handelsstraße bringt
+    for (const e of cap) {
+      const o = G.roads[e];
+      G.roads[e] = pi;
+      const mine = roadLength(G, pi), theirs = Math.max(...G.players.map((_, i) => i === pi ? 0 : roadLength(G, i)));
+      G.roads[e] = o;
+      if (mine >= R.longestRoadMin && mine > theirs && (!G.longest || G.longest.p !== pi)) return { type: "capture", e };
+    }
   }
   const goals = goalOrder(G, pi);
   if (dev.includes("road") && routeTarget(G, pi) && !settlementSpots(G, pi, false).length) return { type: "playDev", card: "road" };

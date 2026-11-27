@@ -509,3 +509,34 @@ select.is-input { padding-right: 6px; }
 .is-offerbox { display: flex; align-items: center; justify-content: center; gap: 18px; padding: 10px 0; }
 .is-offerbox .is-cost.big .is-rchip { min-width: 40px; height: 32px; font-size: .95rem; }
 .is-arrow { font-size: 1.6rem; color: var(--muted); }
+
+/* Inselsiedler: Reihenfolge, Animationen, Vollbild */
+.is-seat { grid-template-columns: 18px 32px minmax(0, 1fr) 120px 26px 26px; }
+.is-seatno { color: var(--muted); font-size: .8rem; text-align: center; }
+.is-order { display: flex; flex-direction: column; gap: 0; }
+.is-x.sm { font-size: .62rem; padding: 1px 4px; line-height: 1.1; }
+.is-startsel { margin-top: 4px; }
+.is-range { width: 160px; accent-color: var(--accent); }
+.is-fly { position: fixed; inset: 0; pointer-events: none; z-index: 60; overflow: hidden; }
+.is-flychip { position: fixed; width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; font-size: 1rem; color: #fff; box-shadow: 0 3px 10px rgba(0, 0, 0, .45); border: 2px solid rgba(255, 255, 255, .7); will-change: transform; }
+.is-bump { animation: is-bump .35s ease-out; }
+@keyframes is-bump { 0% { transform: scale(1); } 40% { transform: scale(1.12); filter: brightness(1.25); } 100% { transform: scale(1); } }
+.is-dice.rolling .is-die { animation: is-roll .45s ease-out; }
+.is-dice.rolling .is-die:nth-child(2) { animation-duration: .5s; }
+.is-dice.rolling .is-dsum { animation: is-pop .5s ease-out; }
+@keyframes is-roll { 0% { transform: translate(-40px, 20px) rotate(-260deg) scale(.6); opacity: .2; } 60% { transform: translate(4px, -6px) rotate(20deg) scale(1.05); opacity: 1; } 100% { transform: none; } }
+@keyframes is-pop { 0%, 70% { transform: scale(0); } 100% { transform: scale(1); } }
+.is-game:fullscreen, .is-game.pseudo-full { background: var(--bg); padding: 10px 14px; overflow: auto; box-sizing: border-box; }
+.is-game.pseudo-full { position: fixed; inset: 0; z-index: 1000; }
+.is-game:fullscreen .is-board, .is-game.pseudo-full .is-board { height: calc(100vh - 72px); }
+.is-game:fullscreen .is-side, .is-game.pseudo-full .is-side { max-height: calc(100vh - 72px); overflow-y: auto; }
+.is-game:fullscreen .is-gmain, .is-game.pseudo-full .is-gmain { grid-template-columns: minmax(0, 1fr) 340px; }
+@media (max-width: 980px) {
+  .is-game:fullscreen .is-gmain, .is-game.pseudo-full .is-gmain { grid-template-columns: minmax(0, 1fr); }
+  .is-game:fullscreen .is-board, .is-game.pseudo-full .is-board { height: 70vh; }
+  .is-game:fullscreen .is-side, .is-game.pseudo-full .is-side { max-height: none; }
+}
+@media (max-width: 560px) {
+  .is-seat { grid-template-columns: 14px 28px minmax(0, 1fr) 96px 22px 22px; gap: 4px; }
+}
+@media (prefers-reduced-motion: reduce) { .is-dice.rolling .is-die, .is-bump { animation: none; } }

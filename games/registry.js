@@ -39,7 +39,7 @@ export const GAMES = [
     title: "Inselsiedler",
     emoji: "🏝️",
     desc: "Siedeln, handeln, bauen nach den Regeln des Brettspiel-Klassikers – gegen Bots, mit eigenen Regeln und Insel-Editor.",
-    load: () => import("./insel.js?v=2"),
+    load: () => import("./insel.js?v=3"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";

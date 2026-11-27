@@ -1,0 +1,104 @@
+// =====================================================================
+// Inselsiedler – Töne. Alles wird live mit der Web Audio API erzeugt (keine Sounddateien).
+// =====================================================================
+const RES_PITCH = { wood: 523.25, brick: 587.33, sheep: 659.25, wheat: 783.99, ore: 880 };
+
+export function createAudio() {
+  let ac = null, master = null, noiseBuf = null, on = true, vol = 0.6, lastSoft = 0;
+
+  function ensure() {
+    if (!ac) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      try { ac = new AC(); } catch (_) { return null; }
+      master = ac.createGain(); master.gain.value = vol; master.connect(ac.destination);
+      const len = Math.floor(ac.sampleRate * 1.5);
+      noiseBuf = ac.createBuffer(1, len, ac.sampleRate);
+      const d = noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (ac.state === "suspended") ac.resume().catch(() => {});
+    return ac;
+  }
+
+  /** Ton: Frequenz f, Dauer (s), Optionen */
+  function tone(f, dur, o = {}) {
+    const t = ac.currentTime + (o.delay || 0);
+    const osc = ac.createOscillator(), g = ac.createGain();
+    osc.type = o.type || "sine";
+    osc.frequency.setValueAtTime(f, t);
+    if (o.slide) osc.frequency.exponentialRampToValueAtTime(Math.max(20, o.slide), t + dur);
+    const v = (o.vol == null ? 0.3 : o.vol);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(v, t + (o.attack || 0.005));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    let node = osc;
+    if (o.lp) { const flt = ac.createBiquadFilter(); flt.type = "lowpass"; flt.frequency.value = o.lp; osc.connect(flt); node = flt; }
+    node.connect(g); g.connect(master);
+    osc.start(t); osc.stop(t + dur + 0.05);
+  }
+  /** Rauschen mit Filter */
+  function noise(dur, o = {}) {
+    const t = ac.currentTime + (o.delay || 0);
+    const src = ac.createBufferSource(), g = ac.createGain(), flt = ac.createBiquadFilter();
+    src.buffer = noiseBuf;
+    flt.type = o.filter || "bandpass";
+    flt.frequency.setValueAtTime(o.f || 1500, t);
+    if (o.sweep) flt.frequency.exponentialRampToValueAtTime(o.sweep, t + dur);
+    flt.Q.value = o.q || 1;
+    const v = o.vol == null ? 0.3 : o.vol;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(v, t + (o.attack || 0.004));
+    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(flt); flt.connect(g); g.connect(master);
+    src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.05);
+  }
+  const knock = (delay = 0, f = 160) => { noise(0.07, { f: 700, q: 2, vol: 0.35, delay }); tone(f, 0.12, { slide: f * 0.6, vol: 0.35, delay }); };
+
+  const S = {
+    click() { tone(1200, 0.04, { vol: 0.08, type: "triangle" }); },
+    roll() {
+      let t = 0;
+      for (let i = 0; i < 7; i++) { t += 0.035 + Math.random() * 0.05; noise(0.05, { f: 2200 + Math.random() * 1500, q: 3, vol: 0.22, delay: t }); }
+      knock(t + 0.08, 220); knock(t + 0.16, 200);
+    },
+    gain(r) { const f = RES_PITCH[r] || 660; tone(f, 0.28, { vol: 0.22 }); tone(f * 2, 0.18, { vol: 0.06, type: "triangle" }); },
+    soft() { const now = performance.now(); if (now - lastSoft < 70) return; lastSoft = now; tone(1320, 0.06, { vol: 0.05, type: "triangle" }); },
+    road() { knock(0, 170); knock(0.1, 150); },
+    ship() { noise(0.45, { filter: "lowpass", f: 1200, sweep: 300, vol: 0.25 }); tone(140, 0.3, { slide: 110, vol: 0.12, type: "triangle", delay: 0.08 }); },
+    settlement() { knock(0, 150); tone(659, 0.3, { vol: 0.15, delay: 0.1 }); tone(988, 0.35, { vol: 0.1, delay: 0.16 }); },
+    city() { knock(0, 130); [523, 659, 784].forEach((f, i) => tone(f, 0.45, { vol: 0.14, type: "triangle", delay: 0.08 + i * 0.07 })); },
+    robber() { tone(95, 0.6, { slide: 45, vol: 0.45 }); noise(0.35, { filter: "lowpass", f: 400, vol: 0.25 }); },
+    pirate() { tone(110, 0.5, { type: "triangle", slide: 70, vol: 0.3 }); noise(0.5, { filter: "lowpass", f: 900, sweep: 250, vol: 0.25 }); },
+    steal() { noise(0.35, { f: 300, sweep: 3500, q: 2, vol: 0.28 }); },
+    coins() { [2093, 2637, 3136].forEach((f, i) => tone(f, 0.12, { vol: 0.08, type: "triangle", delay: i * 0.06 })); },
+    dev() { noise(0.08, { filter: "highpass", f: 3000, vol: 0.2 }); noise(0.1, { filter: "highpass", f: 2500, vol: 0.15, delay: 0.09 }); },
+    knight() { tone(880, 0.35, { type: "square", vol: 0.07, lp: 3000 }); tone(1320, 0.3, { type: "square", vol: 0.05, lp: 3000 }); noise(0.15, { f: 4000, q: 4, vol: 0.18 }); },
+    discard() { noise(0.12, { filter: "highpass", f: 2000, vol: 0.18 }); },
+    seven() { tone(196, 0.7, { type: "sawtooth", vol: 0.08, lp: 900 }); tone(233, 0.7, { type: "sawtooth", vol: 0.07, lp: 900 }); },
+    horn() { tone(392, 0.25, { type: "sawtooth", vol: 0.1, lp: 1500 }); tone(523, 0.45, { type: "sawtooth", vol: 0.11, lp: 1500, delay: 0.2 }); },
+    island() { [659, 784, 988, 1319].forEach((f, i) => tone(f, 0.3, { vol: 0.13, type: "triangle", delay: i * 0.09 })); },
+    capture() { S.knight(); noise(0.3, { f: 500, sweep: 2500, q: 2, vol: 0.2, delay: 0.1 }); },
+    turn() { tone(880, 0.6, { vol: 0.12 }); tone(1760, 0.4, { vol: 0.04, delay: 0.01 }); },
+    offer() { tone(784, 0.18, { vol: 0.14 }); tone(1047, 0.3, { vol: 0.14, delay: 0.12 }); },
+    error() { tone(150, 0.18, { type: "square", vol: 0.06, lp: 800 }); },
+    win() {
+      [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.25, { type: "triangle", vol: 0.16, delay: i * 0.13 }));
+      [523, 659, 784, 1047].forEach(f => tone(f, 1.1, { type: "triangle", vol: 0.1, delay: 0.6 }));
+    }
+  };
+
+  return {
+    play(name, arg) {
+      if (!on || document.hidden) return;
+      if (!ensure() || !S[name]) return;
+      try { S[name](arg); } catch (_) {}
+    },
+    unlock() { if (on) ensure(); },
+    set(o) {
+      if (o.on != null) on = !!o.on;
+      if (o.vol != null) { vol = Math.max(0, Math.min(1, o.vol)); if (master) master.gain.value = vol; }
+    },
+    close() { if (ac) { try { ac.close(); } catch (_) {} ac = null; } }
+  };
+}

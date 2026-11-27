@@ -2,7 +2,7 @@
 // Inselsiedler – Zeichnen des Spielbretts (Canvas). Alles selbst gezeichnet, keine Bilder.
 // Wird vom Spiel, der Vorschau und dem Karteneditor benutzt.
 // =====================================================================
-import { TERRAIN, RES, RES_NAME, hexXY, vertXY, SQ3, pips, rng } from "./insel-engine.js?v=2";
+import { TERRAIN, RES, RES_NAME, hexXY, vertXY, SQ3, pips, rng } from "./insel-engine.js?v=3";
 
 export const TERRAIN_COLOR = {
   forest: ["#3f8f3a", "#24622a"], hills: ["#d07a45", "#a4512a"], pasture: ["#9ccc58", "#6fa23a"],
@@ -228,6 +228,17 @@ function boat(g, x, y, s, color, opts = {}) {
   g.restore();
 }
 
+// Aufpoppen neuer Figuren (leicht überschwingend)
+function pop(anim, t0) {
+  if (!anim || t0 == null) return 1;
+  const p = (anim.now - t0) / 380;
+  if (p >= 1) return 1;
+  if (p <= 0) return 0.01;
+  const c1 = 1.70158, c3 = c1 + 1;
+  return Math.max(0.01, 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2));
+}
+const ease = p => p < 0 ? 0 : p > 1 ? 1 : 1 - Math.pow(1 - p, 3);
+
 export function portLabel(type, R) {
   if (type === "any") return (R ? R.portGeneric : 3) + ":1";
   return (R ? R.portSpecial : 2) + ":1";
@@ -305,6 +316,17 @@ export function drawBoard(g, b, vw, w, h, opts = {}) {
     }
   }
   const pulse = 0.5 + 0.5 * Math.sin(t / 220);
+  const A = opts.anim;
+  // Felder, die gerade Ertrag bringen, leuchten kurz auf
+  if (A && A.flash) {
+    const p = (A.now - A.flash.t0) / 1100;
+    if (p >= 0 && p < 1) for (const hx of b.hexes) {
+      if (hx.n !== A.flash.sum || (G && G.robber === hx.i)) continue;
+      const [x, y] = toScreen(vw, ...hexXY(hx.q, hx.r));
+      g.save(); g.strokeStyle = "rgba(255,236,150," + (1 - p) + ")"; g.lineWidth = 3 + 6 * (1 - p);
+      hexPath(g, x, y, s * (0.9 + 0.08 * p)); g.stroke(); g.restore();
+    }
+  }
   // Markierte Felder (Räuber)
   if (opts.hl && opts.hl.hexes) for (const i of opts.hl.hexes) {
     const hx = b.hexes[i], [x, y] = toScreen(vw, ...hexXY(hx.q, hx.r));
@@ -328,14 +350,17 @@ export function drawBoard(g, b, vw, w, h, opts = {}) {
     for (const [e, p] of Object.entries(G.roads)) {
       const E = b.edges[e];
       const [x1, y1] = toScreen(vw, ...vertXY(b.verts[E.a])), [x2, y2] = toScreen(vw, ...vertXY(b.verts[E.b]));
-      roadLine(g, x1, y1, x2, y2, s, P[p].color);
+      const t0 = A && A.edges[e];
+      const k = t0 != null ? ease((A.now - t0) / 350) : 1;
+      if (k <= 0) continue;
+      roadLine(g, x1, y1, x1 + (x2 - x1) * k, y1 + (y2 - y1) * k, s, P[p].color);
     }
     // Schiffe
     for (const [e, p] of Object.entries(G.ships || {})) {
       if (opts.hl && opts.hl.from === +e) continue;
       const E = b.edges[e];
       const [x1, y1] = toScreen(vw, ...vertXY(b.verts[E.a])), [x2, y2] = toScreen(vw, ...vertXY(b.verts[E.b]));
-      boat(g, (x1 + x2) / 2, (y1 + y2) / 2, s, P[p].color);
+      boat(g, (x1 + x2) / 2, (y1 + y2) / 2, s * pop(A, A && A.edges[e]), P[p].color);
     }
     if (opts.hl && opts.hl.from != null) {
       const E = b.edges[opts.hl.from];
@@ -347,7 +372,10 @@ export function drawBoard(g, b, vw, w, h, opts = {}) {
       const E = b.edges[e];
       const [x1, y1] = toScreen(vw, ...vertXY(b.verts[E.a])), [x2, y2] = toScreen(vw, ...vertXY(b.verts[E.b]));
       const hov = opts.hover && opts.hover.kind === "edge" && opts.hover.i === e;
-      if (opts.hl.pick) {
+      if (opts.hl.capture) {
+        g.save(); g.strokeStyle = hov ? "#fff" : "rgba(255,80,80," + (0.55 + 0.45 * pulse) + ")"; g.lineWidth = Math.max(3, s * (hov ? 0.16 : 0.12)); g.lineCap = "round"; g.setLineDash([s * 0.07, s * 0.07]);
+        g.beginPath(); g.moveTo(x1 + (x2 - x1) * 0.15, y1 + (y2 - y1) * 0.15); g.lineTo(x2 - (x2 - x1) * 0.15, y2 - (y2 - y1) * 0.15); g.stroke(); g.restore();
+      } else if (opts.hl.pick) {
         g.save(); g.strokeStyle = hov ? "#fff" : "rgba(255,255,255," + (0.4 + 0.5 * pulse) + ")"; g.lineWidth = hov ? 3.5 : 2;
         g.beginPath(); g.arc((x1 + x2) / 2, (y1 + y2) / 2 - s * 0.05, s * 0.3, 0, Math.PI * 2); g.stroke(); g.restore();
       } else if (hov && opts.hl.ship) boat(g, (x1 + x2) / 2, (y1 + y2) / 2, s, opts.ghostColor || "#fff", { ghost: true });
@@ -360,7 +388,7 @@ export function drawBoard(g, b, vw, w, h, opts = {}) {
     // Gebäude
     for (const [v, bd] of Object.entries(G.buildings)) {
       const [x, y] = toScreen(vw, ...vertXY(b.verts[v]));
-      house(g, x, y, s, P[bd.p].color, bd.city);
+      house(g, x, y, s * pop(A, A && A.verts[v]), P[bd.p].color, bd.city);
     }
     // Mögliche Ecken
     if (opts.hl && opts.hl.verts) for (const v of opts.hl.verts) {
@@ -372,13 +400,31 @@ export function drawBoard(g, b, vw, w, h, opts = {}) {
       g.strokeStyle = "#fff"; g.lineWidth = 1.5; g.stroke();
     }
     // Räuber
+    const robPos = i => { const hx = b.hexes[i], [x, y] = toScreen(vw, ...hexXY(hx.q, hx.r)); return [x - (hx.n ? s * 0.42 : 0), y - (hx.n ? s * 0.05 : 0)]; };
+    const pirPos = i => { const sx = b.sea[i], [x, y] = toScreen(vw, ...hexXY(sx.q, sx.r)); return [x, y + s * 0.1]; };
+    const glide = (cur, from, t0, posFn) => {
+      const [x, y] = posFn(cur);
+      if (!A || t0 == null || from == null || from < 0) return [x, y];
+      const p = ease((A.now - t0) / 550);
+      if (p >= 1) return [x, y];
+      const [fx, fy] = posFn(from);
+      return [fx + (x - fx) * p, fy + (y - fy) * p - Math.sin(p * Math.PI) * s * 0.6];
+    };
     if (G.robber >= 0 && b.hexes[G.robber]) {
-      const hx = b.hexes[G.robber], [x, y] = toScreen(vw, ...hexXY(hx.q, hx.r));
-      robberFig(g, x - (hx.n ? s * 0.42 : 0), y - (hx.n ? s * 0.05 : 0), s);
+      const [x, y] = glide(G.robber, A && A.robber && A.robber.from, A && A.robber && A.robber.t0, robPos);
+      robberFig(g, x, y, s);
     }
     if (G.pirate >= 0 && b.sea[G.pirate]) {
-      const sx = b.sea[G.pirate], [x, y] = toScreen(vw, ...hexXY(sx.q, sx.r));
-      boat(g, x, y + s * 0.1, s, "#1d1d22", { big: true, sail: "#2b2b30", skull: true });
+      const [x, y] = glide(G.pirate, A && A.pirate && A.pirate.from, A && A.pirate && A.pirate.t0, pirPos);
+      boat(g, x, y, s, "#1d1d22", { big: true, sail: "#2b2b30", skull: true });
+    }
+    // Vorschau: hierhin soll der Räuber/Pirat
+    const gh = opts.hl && opts.hl.ghost;
+    if (gh) {
+      g.save(); g.globalAlpha = 0.55 + 0.25 * pulse;
+      if (gh.hex != null) { const [x, y] = robPos(gh.hex); robberFig(g, x, y, s); }
+      if (gh.pirate != null) { const [x, y] = pirPos(gh.pirate); boat(g, x, y, s, "#1d1d22", { big: true, sail: "#2b2b30", skull: true }); }
+      g.restore();
     }
   }
 }
