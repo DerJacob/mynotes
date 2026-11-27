@@ -6,7 +6,7 @@
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke inkl. Stapel), last (Einstellungen) }
 // =====================================================================
 import * as E from "./burg-engine.js?v=2";
-import { drawBoard, tileImage, toScreen, toWorld, fitCam, meeple as drawMeeple, magicFigure } from "./burg-draw.js?v=2";
+import { drawBoard, tileImage, pumpTiles, toScreen, toWorld, fitCam, meeple as drawMeeple, magicFigure } from "./burg-draw.js?v=3";
 import { createAudio } from "./insel-audio.js?v=3";
 
 const BOT_NAMES = ["Anna", "Bruno", "Clara", "Doris", "Emil", "Frieda", "Gustav"];
@@ -118,8 +118,8 @@ export function mount(root, ctx) {
   function lobby() {
     const c = rec.last;
     const el = h("div", { class: "is-lobby" });
+    el.appendChild(h("div", { class: "bw-herobox" }, heroBanner(), h("div", { class: "bw-herotitle" }, "Burgen & Wege")));
     el.appendChild(h("div", { class: "is-hero" },
-      h("div", { class: "is-title" }, "🏰 Burgen & Wege"),
       h("p", { class: "is-lead" }, "Plättchen legen, Städte, Straßen und Klöster bauen, Gefolgsleute einsetzen – nach den Regeln des Lege-Klassikers, auf Wunsch mit allen Erweiterungen der Big Box. Gegen Bots oder zu mehreren an einem Gerät, mit eigenen Regeln und eigenem Plättchen-Stapel."),
       h("div", { class: "is-stat" }, rec.played ? rec.wins + (rec.wins === 1 ? " Sieg" : " Siege") + " aus " + rec.played + (rec.played === 1 ? " Spiel" : " Spielen") : "Noch kein Spiel gespielt")));
     if (rec.saved) {
@@ -205,6 +205,43 @@ export function mount(root, ctx) {
       card("Plättchen im Stapel", stripBox)));
     el.appendChild(howBox);
     wrap.appendChild(el);
+  }
+
+  /** Kleine Landschaft als Titelbild: Bots legen ein paar Plättchen, dann wird das Brett gezeichnet */
+  function heroBanner() {
+    const cv = h("canvas", { class: "bw-banner", "aria-hidden": "true" });
+    requestAnimationFrame(() => {
+      if (!cv.isConnected) return;
+      try {
+        const R = E.normalizeRules({ ext: { abbot: true, inns: true, traders: true } });
+        const B = E.newGame({ rules: R, players: [{ bot: true, color: E.COLORS[0].c }, { bot: true, color: E.COLORS[1].c }, { bot: true, color: E.COLORS[2].c }] });
+        const w = cv.clientWidth || 600, hh = cv.clientHeight || 150, rows = 2;
+        const z = hh / (rows + 0.25), want = Math.ceil(w / z) + 1;
+        // Bots legen einen breiten Streifen (zwei Reihen), damit das Bild die ganze Breite füllt
+        for (let i = 0; i < 600 && B.phase !== "over"; i++) {
+          const xs = Object.keys(B.board).map(k => +k.split(",")[0]);
+          if (Math.max(...xs) - Math.min(...xs) + 1 >= want && Object.keys(B.board).length >= want * 1.6) break;
+          let a;
+          if (B.phase === "place") {
+            const id = B.players[B.cur].hand[0];
+            const pl = E.placements(B, id).filter(p => p.y >= 0 && p.y < rows);
+            if (!pl.length) { a = E.botAction(B); }
+            else { pl.sort((p, q) => Math.abs(q.x) - Math.abs(p.x)); const p = Math.random() < 0.65 ? pl[0] : pl[Math.floor(Math.random() * pl.length)]; a = { type: "place", t: id, ...p }; }
+          } else if (B.phase === "meeple") {
+            const sp = E.figureSpots(B).filter(x => x.t === "n");
+            a = sp.length && Math.random() < 0.3 ? { type: "meeple", t: "n", fi: sp[Math.floor(Math.random() * sp.length)].fi } : { type: "meeple", fi: null };
+          } else a = E.botAction(B);
+          if (!a || E.act(B, a)) break;
+        }
+        cv.width = Math.round(w * dpr); cv.height = Math.round(hh * dpr);
+        const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+        const xs = Object.keys(B.board).map(k => +k.split(",")[0]);
+        const cam = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (rows - 1) / 2, z };
+        B.prevPlace = null;
+        drawBoard(g, w, hh, { G: B, cam, t: 0, anim: null });
+      } catch (e) { console.warn(e); }
+    });
+    return cv;
   }
 
   function howTo(R) {
@@ -806,6 +843,7 @@ export function mount(root, ctx) {
         if (Math.abs(camTarget.x - cam.x) < 0.01 && Math.abs(camTarget.y - cam.y) < 0.01 && Math.abs(camTarget.z - cam.z) < 0.5) camTarget = null;
         dirty = true;
       }
+      if (pumpTiles(dirty ? 4 : 10)) dirty = true;   // schärfere Plättchen nach und nach
       const interactive = humanTurn();
       const animating = animOn() && t < anim.until;
       if (!dirty && !interactive && !animating) return;
