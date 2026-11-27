@@ -39,7 +39,7 @@ export const GAMES = [
     title: "Inselsiedler",
     emoji: "🏝️",
     desc: "Siedeln, handeln, bauen nach den Regeln des Brettspiel-Klassikers – gegen Bots, mit eigenen Regeln und Insel-Editor.",
-    load: () => import("./insel.js?v=4"),
+    load: () => import("./insel.js?v=5"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
@@ -50,6 +50,22 @@ export const GAMES = [
       const n = (b.t || 0) >= (a.t || 0) ? b : a;
       return { played: Math.max(a.played || 0, b.played || 0), wins: Math.max(a.wins || 0, b.wins || 0),
         saved: n.saved || null, last: n.last, maps: n.maps || [], rulesets: n.rulesets || [] };
+    }
+  },
+  {
+    id: "burg",
+    title: "Burgen & Wege",
+    emoji: "🏰",
+    desc: "Plättchen legen, Städte, Straßen und Klöster bauen – nach den Regeln des Lege-Klassikers, mit eigenen Regeln und eigenem Stapel.",
+    load: () => import("./burg.js?v=1"),
+    summary: r => {
+      if (!r) return "Noch nicht gespielt";
+      const s = r.saved ? "Spiel läuft · " : "";
+      return s + (r.played ? fmt(r.wins || 0) + (r.wins === 1 ? " Sieg" : " Siege") + " · " + fmt(r.played) + (r.played === 1 ? " Spiel" : " Spiele") : "Noch kein Spiel beendet");
+    },
+    merge: (a, b) => {
+      const n = (b.t || 0) >= (a.t || 0) ? b : a;
+      return { played: Math.max(a.played || 0, b.played || 0), wins: Math.max(a.wins || 0, b.wins || 0), saved: n.saved || null, last: n.last, rulesets: n.rulesets || [] };
     }
   },
   {

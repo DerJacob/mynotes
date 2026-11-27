@@ -7,7 +7,7 @@
 // =====================================================================
 import * as E from "./insel-engine.js?v=4";
 import { drawBoard, boundsOf, fitView, hexAtPoint, nearestVert, nearestEdge, TERRAIN_COLOR, RES_COLOR } from "./insel-draw.js?v=4";
-import { createAudio } from "./insel-audio.js?v=1";
+import { createAudio } from "./insel-audio.js?v=2";
 
 const BOT_NAMES = ["Anna", "Bruno", "Clara", "Doris", "Emil", "Frieda", "Gustav", "Hanna"];
 const SPEED = { fast: 150, normal: 520, slow: 1000 };

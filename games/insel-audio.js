@@ -82,6 +82,11 @@ export function createAudio() {
     turn() { tone(880, 0.6, { vol: 0.12 }); tone(1760, 0.4, { vol: 0.04, delay: 0.01 }); },
     offer() { tone(784, 0.18, { vol: 0.14 }); tone(1047, 0.3, { vol: 0.14, delay: 0.12 }); },
     error() { tone(150, 0.18, { type: "square", vol: 0.06, lp: 800 }); },
+    tile() { noise(0.09, { filter: "lowpass", f: 900, vol: 0.4 }); tone(120, 0.14, { slide: 80, vol: 0.35 }); },
+    rotate() { tone(1600, 0.03, { vol: 0.07, type: "triangle" }); noise(0.03, { f: 4000, q: 3, vol: 0.06 }); },
+    meeple() { tone(420, 0.09, { slide: 620, vol: 0.18, type: "triangle" }); noise(0.05, { filter: "lowpass", f: 1500, vol: 0.15, delay: 0.05 }); },
+    bell() { [988, 1319].forEach((f, i) => tone(f, 0.9, { vol: 0.12, delay: i * 0.02 })); tone(494, 1.1, { vol: 0.06 }); },
+    draw() { noise(0.14, { filter: "bandpass", f: 2500, sweep: 900, q: 1.5, vol: 0.12 }); },
     win() {
       [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.25, { type: "triangle", vol: 0.16, delay: i * 0.13 }));
       [523, 659, 784, 1047].forEach(f => tone(f, 1.1, { type: "triangle", vol: 0.1, delay: 0.6 }));
