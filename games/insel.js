@@ -5,8 +5,8 @@
 // Spielstand (verschlüsselt im Drive über ctx.save):
 //   { played, wins, saved (laufendes Spiel), maps (eigene Karten), rulesets (eigene Regelwerke), last (letzte Einstellungen) }
 // =====================================================================
-import * as E from "./insel-engine.js?v=3";
-import { drawBoard, boundsOf, fitView, hexAtPoint, nearestVert, nearestEdge, TERRAIN_COLOR, RES_COLOR } from "./insel-draw.js?v=3";
+import * as E from "./insel-engine.js?v=4";
+import { drawBoard, boundsOf, fitView, hexAtPoint, nearestVert, nearestEdge, TERRAIN_COLOR, RES_COLOR } from "./insel-draw.js?v=4";
 import { createAudio } from "./insel-audio.js?v=1";
 
 const BOT_NAMES = ["Anna", "Bruno", "Clara", "Doris", "Emil", "Frieda", "Gustav", "Hanna"];
@@ -284,6 +284,7 @@ export function mount(root, ctx) {
     const c = rec.last;
     if (landOf(previewMap).length < 7) { ctx.toast("Die Insel braucht mindestens 7 Landfelder."); return; }
     if (landOf(previewMap).length < c.seats.length * 3) { ctx.toast("Die Insel ist für " + c.seats.length + " Spieler zu klein (mindestens " + c.seats.length * 3 + " Landfelder)."); return; }
+    if (rec.saved && rec.saved.phase !== "over" && !confirm("Dein gespeichertes Spiel wird dabei ersetzt. Trotzdem ein neues Spiel starten?")) return;
     const map = E.resolveMap(previewMap);
     const players = c.seats.map((s, i) => ({ name: (s.name || "").trim() || (s.type === "bot" ? BOT_NAMES[i] : "Spieler " + (i + 1)), color: E.COLORS[s.color].c, bot: s.type === "bot", level: s.level }));
     G = E.newGame({ map, rules: currentRules(), players, start: c.startMode === "first" ? 0 : null });
@@ -586,6 +587,8 @@ export function mount(root, ctx) {
     let countedOver = G.phase === "over";
     const cfg = rec.last;
     const anim = { now: 0, verts: {}, edges: {}, robber: null, pirate: null, flash: null, until: 0 };
+    const boardCache = {};
+    let revealed = -1;   // Mehrere Menschen an einem Gerät: wessen Karten gerade aufgedeckt sind
     const animOn = () => cfg.anim !== false;
 
     const canvas = h("canvas", { class: "is-canvas" });
@@ -645,7 +648,7 @@ export function mount(root, ctx) {
       return E.roadSpots(G, me()).length ? "road" : "ship";
     };
     function viewer() {
-      const hum = E.actors(G).filter(i => !G.players[i].bot);
+      const hum = E.actors(G).filter(i => !G.players[i].bot && !(G.phase === "special" && !canBuildSpecial(i)));
       if (hum.length) lastHuman = hum.includes(G.cur) ? G.cur : hum[0];
       return lastHuman >= 0 ? lastHuman : null;
     }
@@ -717,7 +720,7 @@ export function mount(root, ctx) {
       const err = E.act(G, a);
       if (err) { toast(err); audio.play("error"); return false; }
       const ok = UNDO.has(a.type) || (a.type === "playDev" && a.card !== "monopoly") || (a.type === "robber" && G.phase === "steal");
-      if (ok) { undo.push(snap); if (undo.length > 40) undo.shift(); } else undo = [];
+      if (ok && G.phase !== "over") { undo.push(snap); if (undo.length > 40) undo.shift(); } else undo = [];
       robberPick = null;
       after();
       return true;
@@ -763,6 +766,21 @@ export function mount(root, ctx) {
       render();
       processFx((G.fx || []).slice());
       scheduleBots();
+      autoSkip();
+    }
+    // Sonder-Bauphase überspringen, wenn du dir gar nichts leisten kannst
+    function canBuildSpecial(pi) {
+      const p = G.players[pi], R = G.rules, left = E.piecesLeft(G, pi);
+      return !!((E.canAfford(p, R.costs.road) && left.road > 0 && E.roadSpots(G, pi).length)
+        || (R.ships && E.canAfford(p, R.costs.ship) && E.shipSpots(G, pi).length)
+        || (E.canAfford(p, R.costs.settlement) && E.settlementSpots(G, pi, false).length)
+        || (E.canAfford(p, R.costs.city) && E.citySpots(G, pi).length)
+        || (R.devCards && G.deck.length && E.canAfford(p, R.costs.dev)));
+    }
+    function autoSkip() {
+      if (G.phase !== "special" || G.players[G.sb].bot || canBuildSpecial(G.sb)) return;
+      const turn = G.turn, sb = G.sb;
+      setTimeout(() => { if (!destroyed && G.phase === "special" && G.sb === sb && G.turn === turn) doAct({ type: "sbDone" }); }, 350);
     }
 
     // ---------- Animationen & Töne ----------
@@ -866,7 +884,7 @@ export function mount(root, ctx) {
           case "longest": case "army": setTimeout(() => audio.play("horn"), 300); break;
           case "island": setTimeout(() => audio.play("island"), 400); break;
           case "win": setTimeout(() => audio.play("win"), 450); break;
-          case "turn": if (!G.players[e.p].bot && G.players.some(x => x.bot)) setTimeout(() => audio.play("turn"), 150); break;
+          case "turn": if (!e.special && !G.players[e.p].bot && G.players.some(x => x.bot)) setTimeout(() => audio.play("turn"), 150); break;
           case "offer": if (!G.players[e.to].bot) audio.play("offer"); break;
         }
       }
@@ -916,12 +934,12 @@ export function mount(root, ctx) {
       }
       const tg = targets();
       const animating = animOn() && t < anim.until;
-      if (!dirty && !tg && !animating && !((t | 0) % 6 === 0)) return;   // Meer bewegt sich langsam mit
+      if (!dirty && !tg && !animating) return;
       dirty = false;
       anim.now = t;
       vw = fitView(boundsOf([...b.hexes, ...b.sea]), w, hh, 6);
       const g = canvas.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      drawBoard(g, b, vw, w, hh, { G, rules: G.rules, hl: tg, hover, t, ghostColor: G.players[me()].color, anim: animOn() ? anim : null });
+      drawBoard(g, b, vw, w, hh, { G, rules: G.rules, hl: tg, hover, t, ghostColor: G.players[me()].color, anim: animOn() ? anim : null, cache: boardCache, dpr });
     };
     raf = requestAnimationFrame(loop);
     cleanups.push(() => cancelAnimationFrame(raf));
@@ -937,6 +955,7 @@ export function mount(root, ctx) {
       }
       if ((e.key === "z" || e.key === "Z") && (e.ctrlKey || e.metaKey) && undo.length && !modalKey) { e.preventDefault(); doUndo(); return; }
       if (!isHumanTurn() || modalKey) return;
+      if (e.key === "Enter" && G.phase === "robber" && robberPick) { e.preventDefault(); doAct(robberAction()); return; }
       if ((e.key === "r" || e.key === "R" || e.key === " ") && G.phase === "roll") { e.preventDefault(); doAct({ type: "roll" }); }
       else if ((e.key === "e" || e.key === "E") && G.phase === "main") { e.preventDefault(); doAct({ type: "end" }); }
       else if ((e.key === "e" || e.key === "E") && G.phase === "special") { e.preventDefault(); doAct({ type: "sbDone" }); }
@@ -977,7 +996,11 @@ export function mount(root, ctx) {
       });
       // Hand
       handEl.textContent = "";
-      if (v != null) {
+      const humans = G.players.filter(x => !x.bot).length;
+      if (v != null && humans > 1 && revealed !== v && G.phase !== "over") {
+        put(handEl, h("div", { class: "is-hand-h" }, "Karten von " + G.players[v].name + " sind verdeckt"),
+          btn("Ich bin " + G.players[v].name + " – Karten zeigen", () => { revealed = v; render(); }, "btn"));
+      } else if (v != null) {
         const p = G.players[v];
         put(handEl, h("div", { class: "is-hand-h" }, G.players.filter(x => !x.bot).length > 1 ? "Karten von " + p.name : "Deine Karten",
           h("small", null, " · " + E.handSize(p) + " Rohstoffe")),
@@ -1041,6 +1064,11 @@ export function mount(root, ctx) {
       actionsEl.textContent = "";
       const R = G.rules;
       if (G.phase === "over") { actionsEl.appendChild(btn("Ergebnis ansehen", () => { modalKey = null; syncModal(true); }, "btn")); return; }
+      const endBtn = G.endless ? btn("Spiel beenden", () => {
+        if (!confirm("Freies Spiel beenden? Der Sieg ist schon gezählt, der Spielstand wird verworfen.")) return;
+        rec.saved = null; persist(); show(lobby);
+      }, "btn ghost sm") : null;
+      if (endBtn) actionsEl.appendChild(h("div", { class: "is-row is-end" }, endBtn));
       if (!isHumanTurn()) {
         const who = E.actors(G).map(i => G.players[i].name).join(", ");
         actionsEl.appendChild(h("div", { class: "is-wait" }, h("span", { class: "spinner" }), " Warte auf " + who + " …"));
@@ -1117,7 +1145,9 @@ export function mount(root, ctx) {
     function syncModal(forceOver) {
       let key = null, build = null;
       const humPend = Object.keys(G.pending || {}).map(Number).filter(i => !G.players[i].bot);
+      if (humPend.includes(viewer())) humPend.unshift(viewer());
       if (G.phase === "over" && (forceOver || modalKey !== "closed-over")) { key = "over"; build = overModal; }
+      else if (G.players.filter(x => !x.bot).length > 1 && viewer() != null && revealed !== viewer() && G.phase !== "over") { key = "handover:" + viewer(); build = handoverModal; }
       else if (G.phase === "discard" && humPend.length) { key = "discard:" + humPend[0]; build = box => pickModal(box, humPend[0], "discard"); }
       else if (G.phase === "gold" && humPend.length) { key = "gold:" + humPend[0]; build = box => pickModal(box, humPend[0], "gold"); }
       else if (G.phase === "steal" && !G.players[G.cur].bot) { key = "steal"; build = stealModal; }
@@ -1131,7 +1161,7 @@ export function mount(root, ctx) {
         else userModal = null;
       }
       if (modalKey === "closed-over" && G.phase === "over" && !forceOver) return;
-      if (key === modalKey) return;
+      if (key === modalKey) { if (!key && !modalEl.hidden) { modalEl.hidden = true; modalEl.textContent = ""; } return; }
       modalKey = key;
       modalEl.textContent = "";
       modalEl.hidden = !key;
@@ -1181,6 +1211,11 @@ export function mount(root, ctx) {
         h("div", { class: "is-row is-end" },
           btn("Ablehnen", () => { if (doAct({ type: "respond", accept: false })) { modalKey = null; syncModal(); } }),
           btn("Annehmen", () => { if (doAct({ type: "respond", accept: true })) { modalKey = null; syncModal(); } }, "btn", { disabled: !can })));
+    }
+    function handoverModal(box) {
+      const v = viewer(), p = G.players[v];
+      mHead(box, "Gerät an " + p.name + " weitergeben", "Die anderen bitte kurz wegschauen – gleich werden die Karten von " + p.name + " aufgedeckt.");
+      put(box, h("div", { class: "is-row is-end" }, btn("Ich bin " + p.name + " – los geht's", () => { revealed = v; modalKey = null; render(); }, "btn")));
     }
     function settingsModal(box) {
       mHead(box, "Einstellungen");

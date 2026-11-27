@@ -2,7 +2,7 @@
 // Inselsiedler – Zeichnen des Spielbretts (Canvas). Alles selbst gezeichnet, keine Bilder.
 // Wird vom Spiel, der Vorschau und dem Karteneditor benutzt.
 // =====================================================================
-import { TERRAIN, RES, RES_NAME, hexXY, vertXY, SQ3, pips, rng } from "./insel-engine.js?v=3";
+import { TERRAIN, RES, RES_NAME, hexXY, vertXY, SQ3, pips, rng } from "./insel-engine.js?v=4";
 
 export const TERRAIN_COLOR = {
   forest: ["#3f8f3a", "#24622a"], hills: ["#d07a45", "#a4512a"], pasture: ["#9ccc58", "#6fa23a"],
@@ -251,7 +251,8 @@ export function portLabel(type, R) {
  * opts: { G (Spielstand), rules, hl: { verts, edges, hexes }, hover: { kind, i }, t (ms für Pulsieren),
  *         grid: [{q,r}] (Editor: leere Felder), hoverHex: {q,r}, ghostColor }
  */
-export function drawBoard(g, b, vw, w, h, opts = {}) {
+/** Unveränderlicher Teil (Meer, Felder, Häfen, Zahlen) – im Spiel zwischengespeichert, damit nicht jedes Bild alles neu zeichnet */
+function drawStatic(g, b, vw, w, h, opts) {
   const G = opts.G, s = vw.s, t = opts.t || 0;
   // Meer
   const sea = g.createLinearGradient(0, 0, 0, h);
@@ -315,6 +316,23 @@ export function drawBoard(g, b, vw, w, h, opts = {}) {
       g.fillStyle = "#555"; g.font = "700 " + Math.round(s * 0.18) + "px system-ui"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("?", x, y);
     }
   }
+}
+
+export function drawBoard(g, b, vw, w, h, opts = {}) {
+  const G = opts.G, s = vw.s, t = opts.t || 0;
+  const C = opts.cache;
+  if (C) {
+    const dpr = opts.dpr || 1;
+    const key = [w, h, dpr, vw.s, vw.ox, vw.oy, G ? G.robber : -1, opts.rules ? opts.rules.portGeneric + "/" + opts.rules.portSpecial : ""].join("|");
+    if (C.key !== key || C.b !== b) {
+      const cv = C.canvas || (C.canvas = document.createElement("canvas"));
+      cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+      const cg = cv.getContext("2d"); cg.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawStatic(cg, b, vw, w, h, { ...opts, t: 0 });
+      C.key = key; C.b = b;
+    }
+    g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(C.canvas, 0, 0); g.restore();
+  } else drawStatic(g, b, vw, w, h, opts);
   const pulse = 0.5 + 0.5 * Math.sin(t / 220);
   const A = opts.anim;
   // Felder, die gerade Ertrag bringen, leuchten kurz auf
