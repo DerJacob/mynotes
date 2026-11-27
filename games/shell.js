@@ -6,7 +6,7 @@
 // Spielstände liegen verschlüsselt im Drive (Datei „mynotes-games.enc“, nur die Web-App schreibt sie),
 // nicht im Browser. Im Demo-Modus bleiben sie nur im Arbeitsspeicher.
 // =====================================================================
-import { GAMES } from "./registry.js?v=15";
+import { GAMES } from "./registry.js?v=16";
 
 const FORMAT = "mynotes-games";
 let api = null;      // Schnittstelle zur App (kommt bei jedem render() neu)
@@ -113,7 +113,7 @@ function ensureCss() {
   cssDone = true;
   const link = document.createElement("link");
   link.rel = "stylesheet";
-  link.href = new URL("./games.css?v=15", import.meta.url).href;
+  link.href = new URL("./games.css?v=16", import.meta.url).href;
   document.head.appendChild(link);
 }
 
@@ -139,7 +139,7 @@ function renderCatalog(main) {
     const sum = h("div", { class: "game-sum" }, g.soon ? "Kommt bald" : "");
     sums.set(g.id, sum);
     grid.appendChild(h("button", {
-      class: "game-card", type: "button", disabled: !!g.soon, title: g.soon ? "Noch nicht spielbar" : g.title + " spielen",
+      class: "game-card", type: "button", disabled: !!g.soon, title: g.soon ? "Noch nicht spielbar" : g.more ? g.title + " – " + g.more : g.title + " spielen",
       onclick: () => api.open(g.id)
     }, h("div", { class: "game-emoji", "aria-hidden": "true" }, g.emoji),
     h("div", { class: "game-info" }, h("div", { class: "game-name" }, g.title), h("div", { class: "game-desc" }, g.desc), sum)));
