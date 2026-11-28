@@ -87,6 +87,23 @@ export const GAMES = [
     }
   },
   {
+    id: "mono",
+    title: "Monopoly",
+    emoji: "🎩",
+    desc: "Straßen kaufen, Häuser und Hotels bauen, Miete kassieren – von der Badstraße bis zur Schlossallee.",
+    more: "Das klassische deutsche Brett mit den offiziellen Regeln: Versteigerungen, Handel, Hypotheken, gleichmäßiges Bauen mit begrenzten Häusern, Gefängnis und Bankrott. Ereignis- und Gemeinschaftskarten mit eigenen Texten. Bots, die bieten und handeln, mehrere Menschen an einem Gerät und ein Regel-Editor mit Hausregel-Vorlagen (Frei-Parken-Topf, Kurzspiel, Zeitlimit).",
+    load: () => import("./mono.js?v=1"),
+    summary: r => {
+      if (!r) return "Noch nicht gespielt";
+      const s = r.saved ? "Spiel läuft · " : "";
+      return s + (r.played ? fmt(r.wins || 0) + (r.wins === 1 ? " Sieg" : " Siege") + " · " + fmt(r.played) + (r.played === 1 ? " Spiel" : " Spiele") : "Noch kein Spiel beendet");
+    },
+    merge: (a, b) => {
+      const n = (b.t || 0) >= (a.t || 0) ? b : a;
+      return { played: Math.max(a.played || 0, b.played || 0), wins: Math.max(a.wins || 0, b.wins || 0), saved: n.saved || null, last: n.last, rulesets: n.rulesets || [] };
+    }
+  },
+  {
     id: "zivilisation",
     title: "Zivilisation",
     emoji: "🏛️",
