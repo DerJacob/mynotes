@@ -58,7 +58,7 @@ const EUROPA = finish({
     ven: [0, -1], rom: [-1, 0], mar: [0, 1], bar: [1, 0.5], pam: [0, -1], mad: [0, 1], lis: [0, 1], cad: [0, 1], pal: [0, 1], bri: [0, 1], ath: [0, 1], smy: [0, 1],
     con: [0, 1], ang: [0, 1], erz: [0, 1], soc: [0, 1], sev: [-1, 0.4], ros: [0, -1], kha: [0, 1], kyi: [-1, 0.6], smo: [0, -1], mos: [0, -1], pet: [0, -1], rig: [0, -1],
     wil: [1, 0], war: [0, 1], dan: [0, -1], ber: [0, -1], kob: [0, 1], sto: [0, -1], wie: [0, -1], bud: [1, -0.5], zag: [-1, 0.5], sar: [-1, 0.5], sof: [0, -1], buc: [1, -0.4] },
-  compass: [3.2, 22.5, 1.5], cartouche: [31.2, 24.6],
+  compass: [2.3, 17.1, 1.2], cartouche: [31.2, 24.6],
   rules: {},
   notes: ["Tunnel, Fähren und Bahnhöfe", "1 langes + 3 normale Ziele zum Start", "Europa-Express für die längste Strecke"]
 });

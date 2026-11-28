@@ -5,9 +5,9 @@
 // Spielstand (verschlüsselt im Drive über ctx.save):
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke), last (Einstellungen) }
 // =====================================================================
-import * as E from "./zug-engine.js?v=3";
-import * as D from "./zug-draw.js?v=3";
-import { CARD_COLORS, COLOR_NAME, COLOR_HEX } from "./zug-maps.js?v=2";
+import * as E from "./zug-engine.js?v=4";
+import * as D from "./zug-draw.js?v=4";
+import { CARD_COLORS, COLOR_NAME, COLOR_HEX } from "./zug-maps.js?v=3";
 import { createAudio } from "./insel-audio.js?v=4";
 
 const BOT_NAMES = ["Anna", "Bruno", "Clara", "Doris", "Emil", "Frieda"];
@@ -270,7 +270,7 @@ export function mount(root, ctx) {
     const nCities = Object.values(CITIES).filter(c => !c.exit).length, nExits = Object.values(CITIES).filter(c => c.exit).length;
     const sample = [M.tickets[5], M.longTickets[0] || M.tickets.find(t => t.country) || M.tickets[M.tickets.length - 3]];
     return h("div", { class: "zg-mat" },
-      h("div", { class: "zg-matcards" }, ALL_CARDS.map(c => h("div", { class: "zg-matc", title: COLOR_NAME[c] }, cardCv(c, 30, 45), h("small", null, "×" + (c === "loco" ? R.locoCards : R.colorCards))))),
+      h("div", { class: "zg-matcards" }, ALL_CARDS.map(c => h("div", { class: "zg-matc", title: COLOR_NAME[c] + " – " + D.WAGON_NAME[c === "loco" ? "loco" : D.WAGON_TYPE[c]] }, cardCv(c, 30, 45), h("small", null, "×" + (c === "loco" ? R.locoCards : R.colorCards))))),
       h("ul", { class: "zg-matlist" },
         h("li", null, h("b", null, String(R.trains)), " Waggons", R.stations ? [" und ", h("b", null, String(R.stations)), R.stations === 1 ? " Bahnhof" : " Bahnhöfe"] : null, " je Spieler"),
         h("li", null, h("b", null, String(ROUTES.length)), " Strecken zwischen ", h("b", null, String(nCities)), " Städten" + (nExits ? " und " + nExits + " Grenzpunkten" : "") + (tunnels || ferries ? " – davon " + [tunnels ? tunnels + " Tunnel" : "", ferries ? ferries + " Fähren" : ""].filter(Boolean).join(" und ") : "")),
@@ -951,7 +951,7 @@ export function mount(root, ctx) {
       G.face.forEach((c, i) => {
         const blocked = c === "loco" && R.locoFaceTwo && G.phase === "draw";
         const b = h("button", { class: "zg-card" + (can && !blocked ? " can" : "") + (blocked ? " off" : "") + (faceFresh.has(i) && animOn() ? " zg-new" : ""), type: "button", disabled: !can || blocked, dataset: { i: String(i) },
-          title: COLOR_NAME[c] + (c === "loco" ? (R.locoFaceTwo ? " – zählt wie zwei Karten" : " – Joker") : "") + " (Taste " + (i + 1) + ")",
+          title: COLOR_NAME[c] + (c === "loco" ? (R.locoFaceTwo ? " – zählt wie zwei Karten" : " – Joker") : " – " + D.WAGON_NAME[D.WAGON_TYPE[c]]) + " (Taste " + (i + 1) + ")",
           onclick: () => humanAct({ type: "face", i }) }, cardCv(c, 46, 69));
         row.appendChild(b);
       });

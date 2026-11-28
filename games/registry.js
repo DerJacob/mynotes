@@ -75,7 +75,7 @@ export const GAMES = [
     emoji: "🚂",
     desc: "Wagenkarten sammeln, Strecken bauen und geheime Ziele verbinden – auf den Karten Europa, USA, Schweiz, Indien, Deutschland und NRW.",
     more: "Sechs Spielpläne: Europa (Tunnel, Fähren, Bahnhöfe), USA (das Original), Schweiz (Loks nur für Tunnel, Länder-Ziele), Indien (Fähren, Große Rundreise) sowie zwei eigene Pläne: Deutschland (Fahrgäste, kurze und lange Ziele) und NRW (Tunnel im Sauerland, Regionen-Ziele). Bots in zwei Stärken, mehrere Menschen an einem Gerät (mit verdeckten Karten) und ein Regel-Editor mit Vorlagen.",
-    load: () => import("./zug.js?v=3"),
+    load: () => import("./zug.js?v=4"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
