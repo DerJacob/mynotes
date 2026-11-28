@@ -2,7 +2,7 @@
 // Zug um Zug – Zeichnen: Landkarten im Stil alter Reisekarten, Strecken, Züge, Städte, Grenzpunkte,
 // Bahnhöfe, Wagenkarten und Zielkarten. Alles prozedural, keine Bilddateien. Jede Funktion bekommt die Karte M.
 // =====================================================================
-import { getMap, nodesOf, COLOR_HEX } from "./zug-maps.js?v=1";
+import { getMap, nodesOf, COLOR_HEX, PAX_HEX } from "./zug-maps.js?v=2";
 export { getMap };
 
 const TAU = Math.PI * 2;
@@ -43,7 +43,7 @@ export function routeSlots(M, r) {
   const acc = [0];
   for (let i = 1; i < P.length; i++) acc.push(acc[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
   const L = acc[acc.length - 1], s0 = CITY_R + 0.05, s1 = L - CITY_R - 0.05, usable = s1 - s0;
-  const gap = 0.07, cl = Math.min(1.05, (usable - gap * (r.len - 1)) / r.len);
+  const gap = 0.07, cl = Math.min(1.3, (usable - gap * (r.len - 1)) / r.len);
   const total = cl * r.len + gap * (r.len - 1), start = s0 + (usable - total) / 2;
   const at = s => { let i = 1; while (i < acc.length - 1 && acc[i] < s) i++; const t = (s - acc[i - 1]) / ((acc[i] - acc[i - 1]) || 1); return [P[i - 1][0] + (P[i][0] - P[i - 1][0]) * t, P[i - 1][1] + (P[i][1] - P[i - 1][1]) * t]; };
   const slots = [];
@@ -121,6 +121,12 @@ export function mapBackground(M, u) {
     for (const [w, a] of [[0.9, 0.08], [0.6, 0.1], [0.36, 0.14], [0.18, 0.2]]) { g.strokeStyle = "rgba(225,240,240," + a + ")"; g.lineWidth = u * w; g.stroke(landAll); }
     g.restore();
     g.fillStyle = lg; g.fill(landAll);
+    if (GEO.home) {   // Heimatland hell, Nachbarländer gedeckter
+      g.save(); g.clip(landAll);
+      const ab = g.createLinearGradient(0, 0, W, H); ab.addColorStop(0, "#ddd4bb"); ab.addColorStop(1, "#cfc4a6");
+      g.fillStyle = ab; g.fillRect(0, 0, W, H); g.fillStyle = lg; g.fill(smoothPath(GEO.home, u));
+      g.restore();
+    }
   } else {
     // nur Land: Ausland etwas gedeckter, das Heimatland (Schweiz) hell
     const ab = g.createLinearGradient(0, 0, W, H); ab.addColorStop(0, "#ddd4bb"); ab.addColorStop(1, "#cfc4a6");
@@ -179,6 +185,7 @@ export function mapBackground(M, u) {
   for (const line of GEO.hills || []) ridge(g, line, u, R, onLand, 0.65, 0.5);
   // Länder- und Meeresnamen
   for (const [name, x, y] of GEO.labels || []) spacedText(g, name, x * u, y * u, u * 0.55, "rgba(110,80,45,.28)", 0.45);
+  for (const [name, x, y] of GEO.regions || []) { g.save(); g.font = "italic 700 " + Math.round(u * 0.46) + "px Georgia, serif"; g.fillStyle = "rgba(120,85,45,.42)"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(name, x * u, y * u); g.restore(); }
   for (const [name, x, y] of GEO.seas || []) { g.save(); g.font = "italic " + Math.round(u * 0.42) + "px Georgia, serif"; g.fillStyle = "rgba(40,80,110,.45)"; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(name, x * u, y * u); g.restore(); }
   // Kompassrose und Kartusche
   compass(g, M.compass[0] * u, M.compass[1] * u, M.compass[2] * u);
@@ -286,6 +293,31 @@ export function stationArt(g, x, y, k, color, alpha = 1) {
   g.fillStyle = "rgba(255,255,255,.45)"; g.fillRect(x - k * 0.18, y + k * 0.05, k * 0.36, k * 0.5);
   g.restore();
 }
+/** Fahrgast-Figur (Mittelpunkt x/y, Höhe ≈ 2k) */
+export function meepleArt(g, x, y, k, color) {
+  const dark = shade(color, color === "#f4f1e8" ? 0.45 : 0.4);
+  g.save();
+  g.fillStyle = "rgba(0,0,0,.3)"; g.beginPath(); g.ellipse(x + k * 0.12, y + k * 0.95, k * 0.7, k * 0.18, 0, 0, TAU); g.fill();
+  const body = new Path2D();
+  body.arc(x, y - k * 0.52, k * 0.36, 0, TAU);
+  body.moveTo(x - k * 0.72, y + k * 0.9);
+  body.quadraticCurveTo(x - k * 0.75, y - k * 0.05, x, y - k * 0.12);
+  body.quadraticCurveTo(x + k * 0.75, y - k * 0.05, x + k * 0.72, y + k * 0.9);
+  body.closePath();
+  g.lineJoin = "round"; g.strokeStyle = "rgba(255,250,235,.9)"; g.lineWidth = Math.max(1.6, k * 0.32); g.stroke(body);
+  const gr = g.createLinearGradient(x - k, y - k, x + k, y + k); gr.addColorStop(0, shade(color, 1.25)); gr.addColorStop(1, shade(color, 0.8));
+  g.fillStyle = gr; g.fill(body); g.strokeStyle = dark; g.lineWidth = Math.max(0.8, k * 0.1); g.stroke(body);
+  g.restore();
+}
+/** Fahrgäste neben einer Stadt (gegenüber dem Namen) */
+function paxArt(g, M, cam, w, h, cid, list) {
+  const c = M.cities[cid], z = cam.z, [dx, dy] = M.labelPos[cid] || [0, 1], n = list.length;
+  const k = Math.max(4, z * 0.2), step = k * 1.5, span = (n - 1) * step;
+  let [sx, sy] = toScreen(cam, w, h, c.x, c.y);
+  const off = CITY_R * z + k * 1.3;
+  if (dx > 0) sx -= off + span / 2; else if (dx < 0) sx += off + span / 2; else if (dy > 0) sy -= off + k * 0.2; else sy += off + k * 0.3;
+  list.forEach((col, i) => meepleArt(g, sx - span / 2 + i * step, sy, k, PAX_HEX[col] || col));
+}
 function cityArt(g, sx, sy, z, c, hl, M) {
   const r = CITY_R * z;
   if (c.exit) {
@@ -365,6 +397,7 @@ function drawStatic(g, w, h, G, M, cam, dpr, skipR, skipS, thumb) {
     if (sx < -100 || sy < -40 || sx > w + 100 || sy > h + 40) continue;
     cityLabel(g, sx, sy, z, c, M);
   }
+  for (const [cid, list] of Object.entries(G.pax || {})) if (list.length) paxArt(g, M, cam, w, h, cid, list);
   for (const [cid, p] of Object.entries(G.stationAt || {})) {
     if (skipS.has(cid)) continue;
     const [sx, sy] = stPos(M, cam, w, h, cid);
@@ -384,7 +417,7 @@ export function drawMap(g, w, h, opts) {
   const animR = new Set(), animS = new Set();
   if (A && A.routes) for (const id in A.routes) { const r = M.routeById[id]; if (r && G.owner[id] != null && A.now - A.routes[id] < r.len * 110 + 320) animR.add(id); }
   if (A && A.stations) for (const c in A.stations) if (G.stationAt[c] != null && A.now - A.stations[c] < 320) animS.add(c);
-  const key = [M.id, !!opts.thumb, w, h, dpr, cam.x.toFixed(4), cam.y.toFixed(4), z.toFixed(4), G.rules.ferries, Object.entries(G.owner).join(), Object.entries(G.stationAt || {}).join(), [...animR].join(), [...animS].join()].join("|");
+  const key = [M.id, !!opts.thumb, w, h, dpr, cam.x.toFixed(4), cam.y.toFixed(4), z.toFixed(4), G.rules.ferries, Object.entries(G.owner).join(), Object.entries(G.stationAt || {}).join(), Object.entries(G.pax || {}).map(([k, l]) => k + l.join("")).join(), [...animR].join(), [...animS].join()].join("|");
   if (!layer || layerKey !== key) {
     if (!layer) layer = document.createElement("canvas");
     const W = Math.round(w * dpr), H = Math.round(h * dpr);
@@ -515,9 +548,9 @@ export function ticketImage(M, tk, w, h, dpr = 1) {
   const GEO = M.geo;
   g.fillStyle = GEO.allLand ? "#d9cfb4" : "#9cc4d1"; g.fillRect(ox, oy, M.W * s, M.H * s);
   g.translate(ox, oy);
-  g.fillStyle = "#efe2bf";
-  if (GEO.allLand) { if (GEO.home) g.fill(polyPath(GEO.home, s)); }
-  else for (const pts of GEO.land) g.fill(polyPath(pts, s));
+  g.fillStyle = GEO.home ? "#ddd3b8" : "#efe2bf";
+  if (!GEO.allLand) for (const pts of GEO.land) g.fill(polyPath(pts, s));
+  if (GEO.home) { g.save(); if (!GEO.allLand) { const lp = new Path2D(); for (const pts of GEO.land) lp.addPath(polyPath(pts, s)); g.clip(lp); } g.fillStyle = "#f3e7c6"; g.fill(polyPath(GEO.home, s)); g.restore(); }
   g.fillStyle = "#9cc4d1"; for (const pts of GEO.water || []) g.fill(polyPath(pts, s));
   const dot = (C, col) => { g.fillStyle = col; g.beginPath(); g.arc(C.x * s, C.y * s, Math.max(2.5, s * 0.45), 0, TAU); g.fill(); g.strokeStyle = "#fff"; g.lineWidth = 1.2; g.stroke(); };
   const dash = (A, B) => { g.strokeStyle = "#b8321f"; g.lineWidth = Math.max(1.5, s * 0.18); g.setLineDash([s * 0.6, s * 0.35]); g.beginPath(); g.moveTo(A.x * s, A.y * s); g.lineTo(B.x * s, B.y * s); g.stroke(); g.setLineDash([]); };
@@ -534,7 +567,7 @@ export function ticketImage(M, tk, w, h, dpr = 1) {
   g.restore();
   g.strokeStyle = tk.long ? "#9a6b1f" : "rgba(90,65,35,.6)"; g.lineWidth = tk.long ? 2 : 1; g.beginPath(); g.roundRect(0.5, 0.5, w - 1, h - 1, r); g.stroke();
   // Punkte
-  const label = tk.country ? tk.min + "–" + tk.pts : String(tk.pts);
+  const label = tk.country && tk.min !== tk.pts ? tk.min + "–" + tk.pts : String(tk.pts);
   g.font = "800 " + Math.round(Math.min(w, h) * 0.16 * 1.15) + "px system-ui, sans-serif";
   const pr = Math.min(w, h) * 0.16, bw = Math.max(pr * 2, g.measureText(label).width + pr * 0.8);
   g.fillStyle = tk.long ? "#9a6b1f" : tk.country ? "#6b4aa0" : "#3a5e8c"; g.beginPath(); g.roundRect(w - bw - 3, h - pr * 2 - 3, bw, pr * 2, pr); g.fill();
