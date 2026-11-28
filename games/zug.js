@@ -5,9 +5,9 @@
 // Spielstand (verschlüsselt im Drive über ctx.save):
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke), last (Einstellungen) }
 // =====================================================================
-import * as E from "./zug-engine.js?v=1";
-import * as D from "./zug-draw.js?v=1";
-import { CITIES, ROUTES, ROUTE_BY_ID, CARD_COLORS, COLOR_NAME, COLOR_HEX, TICKETS, LONG_TICKETS } from "./zug-data.js?v=1";
+import * as E from "./zug-engine.js?v=2";
+import * as D from "./zug-draw.js?v=2";
+import { CARD_COLORS, COLOR_NAME, COLOR_HEX } from "./zug-maps.js?v=1";
 import { createAudio } from "./insel-audio.js?v=4";
 
 const BOT_NAMES = ["Anna", "Bruno", "Clara", "Doris", "Emil", "Frieda"];
@@ -16,9 +16,12 @@ const SPEED_NAME = { fast: "Schnell", normal: "Normal", slow: "Gemütlich" };
 const ALL_CARDS = [...CARD_COLORS, "loco"];
 const clone = o => JSON.parse(JSON.stringify(o));
 const uid = () => Math.random().toString(36).slice(2, 10);
-const cityN = id => CITIES[id].name;
+let MAPC = E.getMap("europa");   // aktuelle Karte (Übersicht bzw. laufendes Spiel)
+const cityN = id => E.placeName(MAPC, id);
 const routeName = r => cityN(r.a) + " – " + cityN(r.b);
-const tkName = t => cityN(t.a) + " – " + cityN(t.b);
+const tkName = t => E.ticketName(MAPC, t);
+const tkLine = (t, color) => ({ a: t.a, b: t.b, alts: t.alts, color });
+const M_short = c => E.placeName(MAPC, c);
 const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
 
 function defaultCfg() {
@@ -28,7 +31,7 @@ function defaultCfg() {
       { name: "Anna", type: "bot", level: "normal", color: 0 },
       { name: "Bruno", type: "bot", level: "normal", color: 2 }
     ],
-    rulesId: "original", rules: null, speed: "normal", startMode: "random", sound: true, vol: 0.6, anim: true
+    map: "europa", rulesId: "original", rules: null, rulesMap: null, speed: "normal", startMode: "random", sound: true, vol: 0.6, anim: true
   };
 }
 function normRec(r) {
@@ -39,6 +42,7 @@ function normRec(r) {
     last: r.last && Array.isArray(r.last.seats) && r.last.seats.length >= 2 ? r.last : defaultCfg()
   };
   if (!SPEED[out.last.speed]) out.last.speed = "normal";
+  if (!E.MAPS[out.last.map]) out.last.map = "europa";
   for (const s of out.last.seats) if (!(s.color >= 0 && s.color < E.PLAYER_COLORS.length)) s.color = 0;
   return out;
 }
@@ -73,7 +77,7 @@ export function mount(root, ctx) {
     return cv;
   }
   function ticketCv(t, w, hh) {
-    const src = D.ticketImage(t, w, hh, dpr);
+    const src = D.ticketImage(MAPC, t, w, hh, dpr);
     const cv = h("canvas", { class: "zg-cv", width: String(src.width), height: String(src.height) });
     cv.style.width = w + "px"; cv.style.height = hh + "px";
     cv.getContext("2d").drawImage(src, 0, 0);
@@ -83,24 +87,29 @@ export function mount(root, ctx) {
   // -------------------------------------------------------------------
   // Regeln
   // -------------------------------------------------------------------
+  const mapSets = () => rec.rulesets.filter(x => (x.map || "europa") === rec.last.map);
   function currentRules() {
     const c = rec.last;
-    if (c.rulesId === "custom" && c.rules) return E.normalizeRules(c.rules);
+    if (c.rulesId === "custom" && c.rules && (c.rulesMap || "europa") === c.map) return E.normalizeRules(c.rules);
     if (c.rulesId && c.rulesId.startsWith("saved:")) {
-      const s = rec.rulesets.find(x => "saved:" + x.id === c.rulesId);
+      const s = mapSets().find(x => "saved:" + x.id === c.rulesId);
       if (s) return E.normalizeRules(s.rules);
     }
     const p = E.RULE_PRESETS.find(x => x.id === c.rulesId) || E.RULE_PRESETS[0];
-    return E.normalizeRules(p.rules);
+    return E.mapRules(c.map, p.rules);
   }
-  function rulesSummary(R) {
-    const D0 = E.normalizeRules({}), out = [];
+  const has = (M, f) => M.routes.some(f);
+  function rulesSummary(R, M = MAPC) {
+    const D0 = E.mapRules(M.id), out = [];
     out.push(R.trains + " Waggons");
-    out.push(R.stations ? plural(R.stations, "Bahnhof", "Bahnhöfe") + " (übrig je " + R.stationPts + " P.)" : "ohne Bahnhöfe");
-    out.push(R.tunnels ? "Tunnel: " + R.tunnelReveal + " Karten aufdecken" : "Tunnel ohne Risiko");
-    out.push(R.ferries ? "Fähren brauchen Loks" : "Fähren ohne Loks");
-    out.push("Start: " + (R.startLong ? R.startLong + " lange + " : "") + R.startShort + " Ziele, behalte ≥ " + R.startKeep);
-    out.push(R.longest ? "Europa-Express +" + R.longest : "ohne Europa-Express");
+    if (R.stations || D0.stations) out.push(R.stations ? plural(R.stations, "Bahnhof", "Bahnhöfe") + " (übrig je " + R.stationPts + " P.)" : "ohne Bahnhöfe");
+    if (has(M, r => r.tunnel)) out.push(R.tunnels ? "Tunnel: " + R.tunnelReveal + " Karten aufdecken" : "Tunnel ohne Risiko");
+    if (has(M, r => r.ferry)) out.push(R.ferries ? "Fähren brauchen Loks" : "Fähren ohne Loks");
+    if (R.locoUse !== "all") out.push(R.locoUse === "tunnels" ? "Loks nur für Tunnel" : "Loks nur für Tunnel & Fähren");
+    out.push("Start: " + (R.startLong && M.longTickets.length ? R.startLong + " lange + " : "") + R.startShort + " Ziele, behalte ≥ " + R.startKeep);
+    out.push(R.longest ? (M.id === "europa" ? "Europa-Express +" : "Längste Strecke +") + R.longest : "ohne Bonus für die längste Strecke");
+    if (R.globetrotter) out.push("Globetrotter +" + R.globetrotter);
+    if (R.grandTour) out.push("Große Rundreise (5–40)");
     if (R.doubleMin !== D0.doubleMin) out.push(R.doubleMin <= 2 ? "Doppelstrecken immer beide nutzbar" : "Doppelstrecken ab " + R.doubleMin + " Spielern");
     if (R.startCards !== D0.startCards) out.push(R.startCards + " Startkarten");
     if (R.colorCards !== D0.colorCards || R.locoCards !== D0.locoCards) out.push(R.colorCards + " Karten je Farbe, " + R.locoCards + " Loks");
@@ -109,6 +118,7 @@ export function mount(root, ctx) {
     if (!R.threeLocos) out.push("drei offene Loks bleiben liegen");
     if (R.endTrains !== D0.endTrains) out.push("Schlussrunde ab ≤ " + R.endTrains + " Waggons");
     if (R.drawTickets !== D0.drawTickets || R.keepTickets !== D0.keepTickets) out.push("Ziele ziehen: " + R.drawTickets + ", behalte ≥ " + R.keepTickets);
+    if (M.countries && Object.keys(M.countries).length) out.push("Länder-Ziele");
     if ([1, 2, 3, 4, 5, 6, 7, 8].some(n => R.routePts[n] !== D0.routePts[n])) out.push("eigene Streckenpunkte");
     return out;
   }
@@ -118,16 +128,17 @@ export function mount(root, ctx) {
   // ===================================================================
   function lobby() {
     const c = rec.last;
+    MAPC = E.getMap(c.map);
     const el = h("div", { class: "is-lobby" });
-    el.appendChild(h("div", { class: "bw-herobox zg-herobox" }, heroBanner(), h("div", { class: "bw-herotitle" }, "Zug um Zug Europa")));
+    el.appendChild(h("div", { class: "bw-herobox zg-herobox" }, heroBanner(), h("div", { class: "bw-herotitle" }, "Zug um Zug " + MAPC.name)));
     el.appendChild(h("div", { class: "is-hero" },
-      h("p", { class: "is-lead" }, "Wagenkarten sammeln, Strecken quer durch das Europa von 1901 bauen und geheime Ziele verbinden – mit Tunneln, Fähren und Bahnhöfen wie im Original. Gegen Bots oder zu mehreren an einem Gerät, mit eigenen Regeln."),
+      h("p", { class: "is-lead" }, "Wagenkarten sammeln, Strecken bauen und geheime Ziele verbinden – auf vier Original-Karten: Europa, USA, Schweiz und Indien, jeweils mit ihren eigenen Regeln. Gegen Bots oder zu mehreren an einem Gerät, mit eigenen Regeln."),
       h("div", { class: "is-stat" }, rec.played ? rec.wins + (rec.wins === 1 ? " Sieg" : " Siege") + " aus " + rec.played + (rec.played === 1 ? " Spiel" : " Spielen") : "Noch kein Spiel gespielt")));
     if (rec.saved) {
       const S = rec.saved;
       el.appendChild(h("section", { class: "is-card is-resume" },
         h("div", null, h("b", null, "Gespeichertes Spiel"), h("div", { class: "is-muted" },
-          (S.phase === "setup" ? "Zielwahl" : "Zug " + S.turn) + " · " + S.players.map(p => p.name + " " + p.score).join(", "))),
+          E.getMap(S.map).name + " · " + (S.phase === "setup" ? "Zielwahl" : "Zug " + S.turn) + " · " + S.players.map(p => p.name + " " + p.score).join(", "))),
         h("div", { class: "is-row" },
           btn("Verwerfen", () => { if (confirm("Gespeichertes Spiel wirklich verwerfen?")) { rec.saved = null; persist(); show(lobby); } }),
           btn("Weiterspielen", () => { G = E.revive(rec.saved); show(gameScreen); }, "btn"))));
@@ -158,6 +169,8 @@ export function mount(root, ctx) {
         h("select", { class: "is-input", onchange: e => { c.startMode = e.target.value; persist(); } },
           h("option", { value: "random", selected: c.startMode !== "first" }, "Zufall"),
           h("option", { value: "first", selected: c.startMode === "first" }, (c.seats[0].name || "Spieler 1") + " (Platz 1), dann der Reihe nach"))));
+      const [pmin, pmax] = MAPC.players;
+      if (c.seats.length > pmax || c.seats.length < pmin) seatsEl.appendChild(h("div", { class: "is-warn" }, "Die Karte " + MAPC.name + " ist für " + pmin + "–" + pmax + " Spieler gedacht – mit " + c.seats.length + " wird es " + (c.seats.length > pmax ? "sehr eng." : "sehr weit.")));
       if (c.seats.length < 5) seatsEl.appendChild(btn("＋ Mitspieler", () => {
         const used = new Set(c.seats.map(x => x.color)), names = new Set(c.seats.map(x => x.name));
         c.seats.push({ name: BOT_NAMES.find(n => !names.has(n)) || "Bot", type: "bot", level: "normal", color: E.PLAYER_COLORS.findIndex((_, k) => !used.has(k)) });
@@ -170,19 +183,28 @@ export function mount(root, ctx) {
     const drawRulesInfo = () => {
       rulesInfo.textContent = "";
       const p = E.RULE_PRESETS.find(x => x.id === c.rulesId);
-      if (p) rulesInfo.appendChild(h("div", { class: "is-muted" }, p.desc));
+      if (p) rulesInfo.appendChild(h("div", { class: "is-muted" }, p.id === "original" ? "Die Original-Regeln der Karte " + MAPC.name + "." : p.desc));
       rulesInfo.appendChild(h("div", { class: "is-tags" }, rulesSummary(currentRules()).map(t => h("span", { class: "is-tag" }, t))));
       matBox.textContent = ""; matBox.appendChild(material(currentRules()));
       howBox.textContent = ""; howBox.appendChild(howTo(currentRules()));
     };
     drawSeats();
+    if (c.rulesId === "custom" && (c.rulesMap || "europa") !== c.map) c.rulesId = "original";
+    if (c.rulesId.startsWith("saved:") && !mapSets().some(x => "saved:" + x.id === c.rulesId)) c.rulesId = "original";
     const rulesSel = h("select", { class: "is-input", onchange: e => { c.rulesId = e.target.value; persist(); drawRulesInfo(); } },
-      h("optgroup", { label: "Vorlagen" }, E.RULE_PRESETS.map(p => h("option", { value: p.id, selected: c.rulesId === p.id }, p.name))),
-      rec.rulesets.length ? h("optgroup", { label: "Eigene Regelwerke" }, rec.rulesets.map(s => h("option", { value: "saved:" + s.id, selected: c.rulesId === "saved:" + s.id }, s.name))) : null,
+      h("optgroup", { label: "Vorlagen" }, E.RULE_PRESETS.map(p => h("option", { value: p.id, selected: c.rulesId === p.id }, p.id === "original" ? "Original (" + MAPC.name + ")" : p.name))),
+      mapSets().length ? h("optgroup", { label: "Eigene Regelwerke" }, mapSets().map(s => h("option", { value: "saved:" + s.id, selected: c.rulesId === "saved:" + s.id }, s.name))) : null,
       c.rulesId === "custom" ? h("option", { value: "custom", selected: true }, "Angepasst (nicht gespeichert)") : null);
+    // Kartenwahl
+    const mapsEl = h("div", { class: "zg-maps" }, E.MAP_LIST.map(M => h("button", { type: "button", class: "zg-mapcard" + (M.id === c.map ? " on" : ""), onclick: () => {
+      if (M.id === c.map) return;
+      c.map = M.id; if (!c.rulesId.startsWith("saved:") && c.rulesId !== "custom") { /* Vorlage bleibt */ } else c.rulesId = "original";
+      persist(); audio.unlock(); audio.play("whistle"); show(lobby);
+    } }, mapThumb(M), h("span", { class: "zg-mapname" }, M.emoji + " " + M.name), h("small", null, M.players[0] + "–" + M.players[1] + " Spieler · " + M.cityIds.filter(id => !M.cities[id].exit).length + " Städte"))));
     drawRulesInfo();
     const speedSel = h("select", { class: "is-input", onchange: e => { c.speed = e.target.value; persist(); } },
       Object.entries(SPEED_NAME).map(([k, n]) => h("option", { value: k, selected: c.speed === k }, n)));
+    el.appendChild(card("Spielplan", mapsEl, h("div", { class: "zg-mapdesc" }, h("b", null, MAPC.name + ": "), MAPC.desc, h("div", { class: "is-tags" }, MAPC.notes.map(t => h("span", { class: "is-tag" }, t))))));
     el.appendChild(h("div", { class: "is-cols" },
       card("Mitspieler", seatsEl,
         h("h3", { class: "is-card-h" }, "Regeln"),
@@ -201,29 +223,50 @@ export function mount(root, ctx) {
     requestAnimationFrame(() => {
       if (!cv.isConnected) return;
       try {
-        const B = E.newGame({ rules: {}, players: [0, 1, 2, 3].map(i => ({ bot: true, name: "B" + i, color: E.PLAYER_COLORS[i].c })) });
-        for (let i = 0; i < 400 && B.phase !== "over" && Object.keys(B.owner).length < 34; i++) { const a = E.botAction(B); if (!a || E.act(B, a)) break; }
+        const M = MAPC, np = Math.min(4, M.players[1]);
+        const B = E.newGame({ rules: E.mapRules(M.id), map: M.id, players: [0, 1, 2, 3].slice(0, np).map(i => ({ bot: true, name: "B" + i, color: E.PLAYER_COLORS[i].c })) });
+        for (let i = 0; i < 400 && B.phase !== "over" && Object.keys(B.owner).length < M.routes.length / 3; i++) { const a = E.botAction(B); if (!a || E.act(B, a)) break; }
         B.fx = [];
         const w = cv.clientWidth || 600, hh = cv.clientHeight || 170;
         cv.width = Math.round(w * dpr); cv.height = Math.round(hh * dpr);
         const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
-        const z = Math.max(w / 24, hh / 9);
-        D.drawMap(g, w, hh, { G: B, cam: { x: 15.5, y: 12.2, z }, t: 0 });
+        const z = Math.max(w / Math.min(26, M.W * 0.92), hh / 9);
+        const focus = { europa: [15.5, 12.2], usa: [M.W * 0.55, M.H * 0.5], schweiz: [M.W * 0.5, M.H * 0.42], indien: [M.W * 0.5, M.H * 0.32] }[M.id] || [M.W / 2, M.H / 2];
+        D.drawMap(g, w, hh, { G: B, cam: { x: focus[0], y: focus[1], z }, t: 0 });
       } catch (e) { console.warn(e); }
     });
     return cv;
   }
 
+  /** kleines Vorschaubild einer Karte (Landkarte und Strecken) */
+  function mapThumb(M) {
+    const w = 132, hh = 92;
+    const cv = h("canvas", { class: "zg-thumb", width: String(Math.round(w * dpr)), height: String(Math.round(hh * dpr)) });
+    cv.style.width = w + "px"; cv.style.height = hh + "px";
+    const go = () => {
+      if (!cv.isConnected) return;
+      const g = cv.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const B = { map: M.id, owner: {}, stationAt: {}, players: [], rules: E.mapRules(M.id) };
+      const cam = D.fitCam(M, w, hh, -0.4);
+      D.drawMap(g, w, hh, { G: B, cam, t: 0, thumb: true });
+    };
+    setTimeout(() => requestAnimationFrame(go), 30 + E.MAP_LIST.indexOf(M) * 60);
+    return cv;
+  }
   function material(R) {
+    const M = MAPC, ROUTES = M.routes, CITIES = M.cities;
     const tunnels = ROUTES.filter(r => r.tunnel).length, ferries = ROUTES.filter(r => r.ferry).length;
+    const nCities = Object.values(CITIES).filter(c => !c.exit).length, nExits = Object.values(CITIES).filter(c => c.exit).length;
+    const sample = [M.tickets[5], M.longTickets[0] || M.tickets.find(t => t.country) || M.tickets[M.tickets.length - 3]];
     return h("div", { class: "zg-mat" },
       h("div", { class: "zg-matcards" }, ALL_CARDS.map(c => h("div", { class: "zg-matc", title: COLOR_NAME[c] }, cardCv(c, 30, 45), h("small", null, "×" + (c === "loco" ? R.locoCards : R.colorCards))))),
       h("ul", { class: "zg-matlist" },
         h("li", null, h("b", null, String(R.trains)), " Waggons und ", h("b", null, String(R.stations)), " Bahnhöfe je Spieler"),
-        h("li", null, h("b", null, String(ROUTES.length)), " Strecken zwischen ", h("b", null, String(Object.keys(CITIES).length)), " Städten – davon ", tunnels, " Tunnel und ", ferries, " Fähren"),
-        h("li", null, h("b", null, String(TICKETS.length)), " Zielkarten", R.ticketSet === "all" ? [" und ", h("b", null, String(LONG_TICKETS.length)), " lange Ziele (nur beim Start)"] : null),
-        h("li", null, "Punkte je Streckenlänge: ", [1, 2, 3, 4, 6, 8].map(n => n + "→" + R.routePts[n]).join(" · "))),
-      h("div", { class: "zg-matt" }, [TICKETS[5], LONG_TICKETS[0]].map(t => h("div", { class: "zg-mattk" }, ticketCv(t, 120, 84), h("small", null, tkName(t) + " · " + t.pts)))));
+        h("li", null, h("b", null, String(ROUTES.length)), " Strecken zwischen ", h("b", null, String(nCities)), " Städten" + (nExits ? " und " + nExits + " Grenzpunkten" : "") + (tunnels || ferries ? " – davon " + [tunnels ? tunnels + " Tunnel" : "", ferries ? ferries + " Fähren" : ""].filter(Boolean).join(" und ") : "")),
+        h("li", null, h("b", null, String(M.tickets.length)), " Zielkarten", M.longTickets.length && R.ticketSet === "all" ? [" und ", h("b", null, String(M.longTickets.length)), " lange Ziele (nur beim Start)"] : null,
+          M.tickets.some(t => t.country) ? " – " + M.tickets.filter(t => t.country).length + " davon ins Ausland" : null),
+        h("li", null, "Punkte je Streckenlänge: ", [1, 2, 3, 4, 5, 6, 8].filter(n => n <= M.maxLen).map(n => n + "→" + R.routePts[n]).join(" · "))),
+      h("div", { class: "zg-matt" }, sample.map(t => h("div", { class: "zg-mattk" }, ticketCv(t, 120, 84), h("small", null, tkName(t) + " · " + (t.country ? t.min + "–" + t.pts : t.pts))))));
   }
 
   function howTo(R) {
@@ -233,15 +276,20 @@ export function mount(root, ctx) {
       h("ul", null,
         li(h("b", null, "Ziel: "), "Verbinde die Städte deiner geheimen Zielkarten mit eigenen Strecken. Erfüllte Ziele bringen ihre Punkte, unerfüllte kosten sie am Ende."),
         li(h("b", null, "Dein Zug – eine von vier Möglichkeiten: "), "zwei Wagenkarten ziehen, eine Strecke bauen, " + (R.stations ? "einen Bahnhof bauen " : "") + "oder neue Ziele ziehen."),
-        li(h("b", null, "Karten ziehen: "), "zwei Karten offen oder verdeckt. " + (R.locoFaceTwo ? "Eine offene Lok zählt wie zwei Karten – und darf nicht die zweite Karte sein. " : "") + "Loks sind Joker für jede Farbe."),
+        li(h("b", null, "Karten ziehen: "), "zwei Karten offen oder verdeckt. " + (R.locoFaceTwo ? "Eine offene Lok zählt wie zwei Karten – und darf nicht die zweite Karte sein. " : "Offene Loks zählen wie jede andere Karte. ") +
+          (R.locoUse === "all" ? "Loks sind Joker für jede Farbe." : R.locoUse === "tunnels" ? "Loks sind Joker – aber nur für Tunnel." : "Loks sind Joker – aber nur für Tunnel und Fähren.")),
         li(h("b", null, "Strecke bauen: "), "so viele Karten der Streckenfarbe abgeben, wie die Strecke lang ist (graue Strecken: eine beliebige Farbe). Punkte sofort: 1→" + R.routePts[1] + ", 2→" + R.routePts[2] + ", 3→" + R.routePts[3] + ", 4→" + R.routePts[4] + ", 6→" + R.routePts[6] + ", 8→" + R.routePts[8] + "."),
-        R.tunnels ? li(h("b", null, "Tunnel (gestrichelt): "), "Nach dem Ansagen werden " + R.tunnelReveal + " Karten aufgedeckt. Jede, die deiner Farbe entspricht oder eine Lok ist, musst du zusätzlich zahlen – oder du verzichtest und behältst deine Karten.") : null,
-        R.ferries ? li(h("b", null, "Fähren (Lok-Symbol): "), "Für jedes Lok-Symbol musst du eine Lok einsetzen.") : null,
+        MAPC.tickets.some(t => t.country) ? li(h("b", null, "Länder-Ziele: "), "Manche Ziele führen von einer Stadt (oder einem Land) in eines von mehreren Nachbarländern – zu einem beliebigen Grenzpunkt. Es zählt der höchste erreichte Wert; ist kein Land verbunden, kostet die Karte ihren kleinsten Wert.") : null,
+        R.grandTour ? li(h("b", null, "Große Rundreise: "), "Sind die beiden Städte eines erfüllten Ziels durch zwei getrennte Wege deiner Züge verbunden (sie dürfen sich kreuzen, aber keine Strecke teilen), zählt es als Rundreise: 1 → 5, 2 → 10, 3 → 20, 4 → 30, ab 5 → 40 Punkte.") : null,
+        R.globetrotter ? li(h("b", null, "Globetrotter: "), "Wer die meisten Ziele erfüllt, bekommt " + R.globetrotter + " Punkte (bei Gleichstand alle).") : null,
+        R.tunnels && MAPC.routes.some(r => r.tunnel) ? li(h("b", null, "Tunnel (gestrichelt): "), "Nach dem Ansagen werden " + R.tunnelReveal + " Karten aufgedeckt. Jede, die deiner Farbe entspricht oder eine Lok ist, musst du zusätzlich zahlen – oder du verzichtest und behältst deine Karten.") : null,
+        R.ferries && MAPC.routes.some(r => r.ferry) ? li(h("b", null, "Fähren (Lok-Symbol): "), "Für jedes Lok-Symbol musst du eine Lok einsetzen.") : null,
         R.stations ? li(h("b", null, "Bahnhöfe: "), "Ein Bahnhof in einer Stadt erlaubt dir am Ende, eine fremde Strecke dorthin für deine Ziele mitzunutzen. Der erste kostet 1 Karte, der zweite 2, der dritte 3. Jeder nicht gebaute Bahnhof bringt " + R.stationPts + " Punkte.") : null,
         li(h("b", null, "Doppelstrecken: "), "Mit weniger als " + R.doubleMin + " Spielern ist nur ein Gleis nutzbar. Beide Gleise darf nie derselbe Spieler bauen."),
-        li(h("b", null, "Spielende: "), "Hat jemand höchstens " + R.endTrains + " Waggons übrig, hat jeder (auch er) noch einen letzten Zug." + (R.longest ? " Die längste durchgehende Strecke bringt den Europa-Express (+" + R.longest + ")." : "")),
+        li(h("b", null, "Spielende: "), "Hat jemand höchstens " + R.endTrains + " Waggons übrig, hat jeder (auch er) noch einen letzten Zug." + (R.longest ? " Die längste durchgehende Strecke bringt " + (MAPC.id === "europa" ? "den Europa-Express" : "einen Bonus") + " (+" + R.longest + ")." : "")),
         li(h("b", null, "Bedienung: "), "Strecke antippen → Bezahlung wählen → bestätigen. Stadt antippen → Bahnhof. Mausrad oder zwei Finger = zoomen, ziehen = verschieben, Enter = bestätigen, Esc = abbrechen.")),
-      h("div", { class: "is-muted is-small" }, "Fan-Nachbau für den privaten Gebrauch, angelehnt an „Zug um Zug Europa“ von Alan R. Moon (Days of Wonder). Streckenfarben nach bestem Wissen nachgebaut."));
+      h("div", { class: "is-muted is-small" }, "Fan-Nachbau für den privaten Gebrauch, angelehnt an „Zug um Zug“ von Alan R. Moon (Days of Wonder). " +
+        (MAPC.id === "europa" ? "Streckenfarben nach bestem Wissen nachgebaut." : "Städte, Strecken und Ziele nach den Spielplan-Daten des Projekts martian-a/greenwood; Landkarte vereinfacht.")));
   }
 
   function startGame() {
@@ -249,7 +297,7 @@ export function mount(root, ctx) {
     if (rec.saved && rec.saved.phase !== "over" && !confirm("Dein gespeichertes Spiel wird dabei ersetzt. Trotzdem ein neues Spiel starten?")) return;
     const R = currentRules();
     const players = c.seats.map((s, i) => ({ name: (s.name || "").trim() || (s.type === "bot" ? BOT_NAMES[i] : "Spieler " + (i + 1)), color: E.PLAYER_COLORS[s.color].c, bot: s.type === "bot", level: s.level }));
-    G = E.newGame({ rules: R, players, start: c.startMode === "first" ? 0 : null });
+    G = E.newGame({ rules: R, players, map: c.map, start: c.startMode === "first" ? 0 : null });
     rec.saved = G; persist();
     show(gameScreen);
   }
@@ -260,7 +308,7 @@ export function mount(root, ctx) {
   function rulesEditor() {
     const c = rec.last;
     const draft = clone(currentRules());
-    const editing = c.rulesId.startsWith("saved:") ? rec.rulesets.find(x => "saved:" + x.id === c.rulesId) : null;
+    const editing = c.rulesId.startsWith("saved:") ? mapSets().find(x => "saved:" + x.id === c.rulesId) : null;
     let name = editing ? editing.name : "Meine Regeln";
     const num = (label, key, min, max, hint) => h("label", { class: "is-field" },
       h("span", null, label, hint ? h("small", null, hint) : null),
@@ -274,7 +322,7 @@ export function mount(root, ctx) {
       h("span", null, n + (n === 1 ? " Waggon" : " Waggons")),
       h("input", { class: "is-input is-num", type: "number", min: "0", max: "60", value: String(draft.routePts[n]), onchange: e => { const v = Math.max(0, Math.min(60, Math.round(+e.target.value || 0))); draft.routePts[n] = v; e.target.value = v; } }))));
     const el = h("div", { class: "is-redit" },
-      h("div", { class: "is-head" }, btn("← Zurück", () => show(lobby)), h("div", { class: "is-title sm" }, "Regeln anpassen")),
+      h("div", { class: "is-head" }, btn("← Zurück", () => show(lobby)), h("div", { class: "is-title sm" }, "Regeln anpassen · " + MAPC.name)),
       h("div", { class: "is-rgrid" },
         sec("Waggons & Bahnhöfe",
           num("Waggons je Spieler", "trains", 10, 80),
@@ -300,21 +348,26 @@ export function mount(root, ctx) {
           chk("Tunnel mit Risiko", "tunnels", "Karten aufdecken, evtl. nachzahlen"),
           num("Aufgedeckte Karten am Tunnel", "tunnelReveal", 1, 5),
           chk("Fähren brauchen Loks", "ferries"),
+          sel("Loks als Joker", "locoUse", [["all", "überall"], ["tunnels", "nur für Tunnel"], ["tunnelsFerries", "nur für Tunnel und Fähren"]]),
           num("Beide Gleise einer Doppelstrecke ab", "doubleMin", 2, 6, "Spielern")),
+        sec("Boni",
+          num("Globetrotter", "globetrotter", 0, 50, "Punkte für die meisten erfüllten Ziele (0 = aus)"),
+          chk("Große Rundreise", "grandTour", "zwei getrennte Wege je Ziel: 5–40 Punkte"),
+          sel("Zurückgegebene Startziele", "startReturn", [["bottom", "unter den Stapel"], ["box", "aus dem Spiel"]])),
         h("section", { class: "is-card is-rsec wide" }, h("h3", { class: "is-card-h" }, "Punkte je Streckenlänge"), ptsGrid,
           h("div", { class: "is-row is-wrap" },
-            btn("Original", () => { draft.routePts = clone(E.DEFAULT_RULES.routePts); rulesEditorRedraw(); }, "btn subtle sm"),
+            btn("Original", () => { draft.routePts = clone(E.mapRules(c.map).routePts); rulesEditorRedraw(); }, "btn subtle sm"),
             btn("Linear (1 je Waggon)", () => { for (let n = 1; n <= 8; n++) draft.routePts[n] = n; rulesEditorRedraw(); }, "btn subtle sm"),
             btn("Lange Strecken stärker", () => { for (let n = 1; n <= 8; n++) draft.routePts[n] = Math.round(n * n / 2 + 0.5); rulesEditorRedraw(); }, "btn subtle sm")))),
       h("div", { class: "is-card is-rfoot" },
         h("label", { class: "is-inline" }, "Name ", h("input", { class: "is-input", value: name, maxlength: "30", oninput: e => { name = e.target.value; } })),
         h("div", { class: "is-row is-wrap" },
           editing ? btn("Löschen", () => { if (!confirm("Regelwerk „" + editing.name + "“ löschen?")) return; rec.rulesets = rec.rulesets.filter(x => x !== editing); c.rulesId = "original"; persist(); show(lobby); }) : null,
-          btn("Nur für dieses Mal", () => { c.rulesId = "custom"; c.rules = E.normalizeRules(draft); persist(); show(lobby); }),
+          btn("Nur für dieses Mal", () => { c.rulesId = "custom"; c.rules = E.normalizeRules(draft); c.rulesMap = c.map; persist(); show(lobby); }),
           editing ? btn("Änderungen speichern", () => { editing.name = name.trim() || editing.name; editing.rules = E.normalizeRules(draft); editing.t = Date.now(); persist(); show(lobby); }, "btn") : null,
           btn(editing ? "Als neues speichern" : "Speichern", () => {
             const id = uid();
-            rec.rulesets.push({ id, name: name.trim() || "Meine Regeln", rules: E.normalizeRules(draft), t: Date.now() });
+            rec.rulesets.push({ id, name: name.trim() || "Meine Regeln", map: c.map, rules: E.normalizeRules(draft), t: Date.now() });
             c.rulesId = "saved:" + id; persist(); show(lobby);
           }, editing ? "btn ghost" : "btn"))));
     function rulesEditorRedraw() {
@@ -328,6 +381,7 @@ export function mount(root, ctx) {
   // ===================================================================
   function gameScreen() {
     const cfg = rec.last;
+    MAPC = E.getMap(G.map);
     let cam = null, camTarget = null, fitZ = 0, raf = 0, dirty = true, botTimer = null, toastTimer = null, revealTimer = null;
     let sel = null, tunLocos = null, askTickets = false, pick = new Set(), hoverRoute = null, hoverCity = null, hoverTk = null, showTk = false;
     let modalKey = null, userModal = null, countedOver = G.phase === "over", overAt = 0, overView = null;
@@ -345,8 +399,8 @@ export function mount(root, ctx) {
     const zoomEl = h("div", { class: "bw-zoom" },
       btn("＋", () => zoomBy(1.3), "bw-zb", { title: "Hineinzoomen" }),
       btn("－", () => zoomBy(1 / 1.3), "bw-zb", { title: "Herauszoomen" }),
-      btn("⌖", () => { camTarget = D.fitCam(boardEl.clientWidth, boardEl.clientHeight); fitZ = camTarget.z; }, "bw-zb", { title: "Ganze Karte" }));
-    const boardEl = h("div", { class: "is-board bw-board zg-board" }, canvas, banner, zoomEl, tipEl, revealEl, sheetEl, toastEl, modalEl);
+      btn("⌖", () => { camTarget = D.fitCam(MAPC, boardEl.clientWidth, boardEl.clientHeight); fitZ = camTarget.z; }, "bw-zb", { title: "Ganze Karte" }));
+    const boardEl = h("div", { class: "is-board bw-board zg-board", vars: { "--zg-ar": MAPC.W + " / " + MAPC.H } }, canvas, banner, zoomEl, tipEl, revealEl, sheetEl, toastEl, modalEl);
     const playersEl = h("div", { class: "is-players" });
     const marketEl = h("div", { class: "is-hand zg-market" });
     const actionsEl = h("div", { class: "is-actions" });
@@ -359,7 +413,7 @@ export function mount(root, ctx) {
     const fullBtn = btn("⛶ Vollbild", () => toggleFull(), "btn ghost sm");
     const top = h("div", { class: "is-gtop" },
       btn("← Übersicht", () => show(lobby), "btn ghost sm"),
-      h("div", { class: "is-gname" }, "Zug um Zug Europa"),
+      h("div", { class: "is-gname" }, "Zug um Zug " + MAPC.name),
       h("div", { class: "is-row is-wrap" }, soundBtn, btn("⚙︎", () => openUser("settings"), "btn ghost sm", { title: "Ton, Animationen, Bot-Tempo" }), fullBtn, btn("Regeln", () => openUser("rules"), "btn ghost sm")));
     const flyEl = h("div", { class: "is-fly" });
     const gameEl = h("div", { class: "is-game" }, top, h("div", { class: "is-gmain" }, boardEl, side), flyEl);
@@ -405,9 +459,9 @@ export function mount(root, ctx) {
       const w = bw(), hh = bh();
       if (px == null) { px = w / 2; py = hh / 2; }
       const [wx, wy] = D.toWorld(cam, w, hh, px, py);
-      cam.z *= f; D.clampCam(cam, w, hh);
+      cam.z *= f; D.clampCam(MAPC, cam, w, hh);
       const [nx, ny] = D.toWorld(cam, w, hh, px, py);
-      cam.x += wx - nx; cam.y += wy - ny; D.clampCam(cam, w, hh);
+      cam.x += wx - nx; cam.y += wy - ny; D.clampCam(MAPC, cam, w, hh);
       camTarget = null; dirty = true;
     }
     canvas.addEventListener("wheel", e => { e.preventDefault(); const r = canvas.getBoundingClientRect(); zoomBy(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
@@ -433,7 +487,7 @@ export function mount(root, ctx) {
       }
       if (drag) {
         if (!drag.moved && Math.hypot(p[0] - drag.start[0], p[1] - drag.start[1]) > 7) drag.moved = true;
-        if (drag.moved) { cam.x -= (p[0] - drag.last[0]) / cam.z; cam.y -= (p[1] - drag.last[1]) / cam.z; D.clampCam(cam, bw(), bh()); camTarget = null; dirty = true; canvas.style.cursor = "grabbing"; tipEl.hidden = true; }
+        if (drag.moved) { cam.x -= (p[0] - drag.last[0]) / cam.z; cam.y -= (p[1] - drag.last[1]) / cam.z; D.clampCam(MAPC, cam, bw(), bh()); camTarget = null; dirty = true; canvas.style.cursor = "grabbing"; tipEl.hidden = true; }
         drag.last = p;
         if (drag.moved) return;
       }
@@ -456,11 +510,11 @@ export function mount(root, ctx) {
     function hitAt(p) {
       const [wx, wy] = D.toWorld(cam, bw(), bh(), p[0], p[1]);
       const touch = lastPtrType !== "mouse";
-      const core = D.cityAt(wx, wy, 0.34);
+      const core = D.cityAt(MAPC, wx, wy, 0.34);
       if (core) return { city: core.id };
-      const r = D.routeAt(wx, wy, Math.max(0.06, (touch ? 9 : 4) / cam.z));
+      const r = D.routeAt(MAPC, wx, wy, Math.max(0.06, (touch ? 9 : 4) / cam.z));
       if (r) return { route: r.id };
-      const near = D.cityAt(wx, wy, Math.max(0.45, (touch ? 16 : 9) / cam.z));
+      const near = D.cityAt(MAPC, wx, wy, Math.max(0.45, (touch ? 16 : 9) / cam.z));
       return near ? { city: near.id } : null;
     }
     function routeInfo(r) {
@@ -470,6 +524,7 @@ export function mount(root, ctx) {
         (o != null ? " · gehört " + G.players[o].name : "");
     }
     function cityInfo(id) {
+      if (MAPC.cities[id].exit) return cityN(id) + " · Grenzpunkt für Länder-Ziele";
       const s = G.stationAt[id];
       return cityN(id) + (s != null ? " · Bahnhof von " + G.players[s].name : "");
     }
@@ -478,7 +533,7 @@ export function mount(root, ctx) {
       const nr = hit && hit.route || null, nc = hit && hit.city || null;
       if (nr !== hoverRoute || nc !== hoverCity) { hoverRoute = nr; hoverCity = nc; dirty = true; }
       if (!hit) { tipEl.hidden = true; canvas.style.cursor = ""; return; }
-      tipEl.textContent = hit.route ? routeInfo(ROUTE_BY_ID[hit.route]) : cityInfo(hit.city);
+      tipEl.textContent = hit.route ? routeInfo(MAPC.routeById[hit.route]) : cityInfo(hit.city);
       tipEl.hidden = false;
       const w = bw();
       tipEl.style.left = Math.min(w - tipEl.offsetWidth - 8, p[0] + 14) + "px";
@@ -490,7 +545,7 @@ export function mount(root, ctx) {
       const hit = hitAt(p);
       if (!hit) { if (sel) { sel = null; render(); } return; }
       if (!humanTurn() || G.phase !== "turn") {
-        toast(hit.route ? routeInfo(ROUTE_BY_ID[hit.route]) : cityInfo(hit.city));
+        toast(hit.route ? routeInfo(MAPC.routeById[hit.route]) : cityInfo(hit.city));
         return;
       }
       if (hit.route) selectRoute(hit.route); else selectCity(hit.city);
@@ -508,7 +563,7 @@ export function mount(root, ctx) {
       for (const c of CARD_COLORS) { if (!hd[c]) continue; const min = Math.max(0, cost - hd[c]), max = Math.min(hd.loco, cost - 1); if (min <= max) list.push({ c, min, max }); }
       return { list, loco: hd.loco >= cost, total: cost };
     }
-    const choices = () => !sel ? null : sel.kind === "route" ? routeChoices(ROUTE_BY_ID[sel.id]) : stationChoices();
+    const choices = () => !sel ? null : sel.kind === "route" ? routeChoices(MAPC.routeById[sel.id]) : stationChoices();
     function defaultPick(ch, best) {
       if (best) return best.n === 0 ? { color: "loco", locos: ch.total } : { color: best.color, locos: best.locos };
       const hd = G.players[G.cur].hand;
@@ -527,7 +582,7 @@ export function mount(root, ctx) {
       return { color: sel.color, n: ch.total - sel.locos, locos: sel.locos };
     }
     function selectRoute(id) {
-      const r = ROUTE_BY_ID[id];
+      const r = MAPC.routeById[id];
       if (sel && sel.kind === "route" && sel.id === id) { if (payNow()) confirmSel(); return; }
       if (G.owner[id] != null) { toast(routeName(r) + " gehört schon " + G.players[G.owner[id]].name + "."); return; }
       const blk = E.routeBlocked(G, G.cur, r);
@@ -540,7 +595,7 @@ export function mount(root, ctx) {
     function selectCity(id) {
       const P = G.players[G.cur];
       if (sel && sel.kind === "station" && sel.city === id) { if (payNow()) confirmSel(); return; }
-      if (!G.rules.stations) { toast(cityInfo(id)); return; }
+      if (!G.rules.stations || MAPC.cities[id].exit) { toast(cityInfo(id)); return; }
       if (G.stationAt[id] != null) { toast("In " + cityN(id) + " steht schon ein Bahnhof (" + G.players[G.stationAt[id]].name + ")."); return; }
       if (P.stations <= 0) { toast("Du hast keine Bahnhöfe mehr."); return; }
       askTickets = false;
@@ -605,7 +660,7 @@ export function mount(root, ctx) {
     function worldClient(x, y) { const r = canvas.getBoundingClientRect(); const [sx, sy] = D.toScreen(cam, bw(), bh(), x, y); return [r.left + sx, r.top + sy]; }
     const plEl = p => playersEl.querySelector('[data-p="' + p + '"]');
     function bump(el) { if (!el) return; el.classList.remove("is-bump"); void el.offsetWidth; el.classList.add("is-bump"); }
-    function routeMid(r) { const s = D.routeSlots(r), m = s[Math.floor(s.length / 2)]; return [m.x, m.y]; }
+    function routeMid(r) { const s = D.routeSlots(MAPC, r), m = s[Math.floor(s.length / 2)]; return [m.x, m.y]; }
     function flyText(from, p, text, delay) {
       if (!animOn()) { setTimeout(() => bump(plEl(p)), delay); return; }
       const el = plEl(p), to = el ? center(el) : from;
@@ -634,7 +689,7 @@ export function mount(root, ctx) {
       a.onfinish = () => { el.remove(); bump(toEl); };
     }
     function showReveal(e) {
-      const r = ROUTE_BY_ID[e.route], T = G.tunnel;
+      const r = MAPC.routeById[e.route], T = G.tunnel;
       const hitC = T && T.route === e.route ? T.pay.color : null, payN = T && T.route === e.route ? T.pay.n : 0;
       revealEl.textContent = "";
       put(revealEl,
@@ -672,7 +727,7 @@ export function mount(root, ctx) {
           case "shuffle": toast("Der Ablagestapel wird neu gemischt."); audio.play("shuffle"); break;
           case "facereset": toast("Drei Loks offen – die Auslage wird neu gelegt."); setTimeout(() => audio.play("shuffle"), 200); break;
           case "claim": {
-            const r = ROUTE_BY_ID[e.route];
+            const r = MAPC.routeById[e.route];
             const t0 = now + d;
             anim.routes[e.route] = t0;
             if (animOn()) for (let k = 0; k < r.len; k++) setTimeout(() => audio.play("chug"), d + k * 110 + 60);
@@ -685,11 +740,11 @@ export function mount(root, ctx) {
             break;
           }
           case "tunnel": showReveal(e); audio.play("rumble"); if (e.extra) setTimeout(() => audio.play("error"), 900); d += 900; break;
-          case "tunnelno": toast(G.players[e.p].name + " verzichtet auf den Tunnel " + routeName(ROUTE_BY_ID[e.route]) + "."); audio.play("discard"); break;
+          case "tunnelno": toast(G.players[e.p].name + " verzichtet auf den Tunnel " + routeName(MAPC.routeById[e.route]) + "."); audio.play("discard"); break;
           case "station": {
             anim.stations[e.city] = now;
             audio.play("settlement");
-            const c = CITIES[e.city];
+            const c = MAPC.cities[e.city];
             flyText(worldClient(c.x, c.y), e.p, "🏠", 300);
             break;
           }
@@ -697,9 +752,10 @@ export function mount(root, ctx) {
           case "keep": audio.play("ticket"); break;
           case "ticketdone":
             if (e.p === v) {
-              const t = E.ticketById(e.t), c = CITIES[t.b];
-              toast("✓ Ziel erfüllt: " + tkName(t) + " (+" + t.pts + ")", true);
-              anim.floats.push({ x: c.x, y: c.y - 0.5, text: "✓ " + t.pts, color: "#7ee07e", t0: now + d + 300 });
+              const t = E.ticketById(G, e.t), c = MAPC.cities[t.b] || MAPC.cities[E.nodesOf(MAPC, t.a)[0]];
+              const ts = E.ticketStatus(G, e.p), val = ts.val[ts.tickets.indexOf(t)];
+              toast("✓ Ziel erfüllt: " + tkName(t) + " (+" + val + ")", true);
+              anim.floats.push({ x: c.x, y: c.y - 0.5, text: "✓ " + val, color: "#7ee07e", t0: now + d + 300 });
               setTimeout(() => audio.play("island"), d + 300);
             }
             break;
@@ -727,19 +783,19 @@ export function mount(root, ctx) {
       if (sel && sel.kind === "station") { o.hiCities.add(sel.city); if (payNow()) o.previewStation = { city: sel.city, color: G.players[G.cur].color }; }
       if (humanTurn() && G.phase === "tunnel" && G.tunnel) o.hiRoutes.add(G.tunnel.route);
       if (humanTurn() && (G.phase === "setup" || G.phase === "tickets")) {
-        for (const id of G.offer) { const t = E.ticketById(id); o.hiTickets.push({ a: t.a, b: t.b, color: pick.has(id) ? "rgba(255,226,90,.98)" : hoverTk === id ? "rgba(255,255,255,.95)" : "rgba(255,255,255,.5)" }); }
+        for (const id of G.offer) { const t = E.ticketById(G, id); o.hiTickets.push({ ...tkLine(t), color: pick.has(id) ? "rgba(255,226,90,.98)" : hoverTk === id ? "rgba(255,255,255,.95)" : "rgba(255,255,255,.5)" }); }
       }
       if (v != null && G.phase !== "setup") {
         const P = G.players[v];
         for (const id of P.tickets) {
-          if (hoverTk === id) { const t = E.ticketById(id); o.hiTickets.push({ a: t.a, b: t.b }); }
-          else if (showTk && !P.done.includes(id)) { const t = E.ticketById(id); o.hiTickets.push({ a: t.a, b: t.b, color: "rgba(255,255,255,.75)" }); }
+          if (hoverTk === id) { const t = E.ticketById(G, id); o.hiTickets.push(tkLine(t)); }
+          else if (showTk && !P.done.includes(id)) { const t = E.ticketById(G, id); o.hiTickets.push(tkLine(t, "rgba(255,255,255,.75)")); }
         }
       }
       if (G.phase === "over" && overView != null) {
         const P = G.players[overView], fin = P.final;
         if (fin) for (const id of fin.path) o.hiRoutes.add(id);
-        P.tickets.forEach((id, i) => { const t = E.ticketById(id); o.hiTickets.push({ a: t.a, b: t.b, color: fin && fin.done[i] ? "rgba(120,230,120,.95)" : "rgba(255,110,90,.95)" }); });
+        P.tickets.forEach((id, i) => { const t = E.ticketById(G, id); o.hiTickets.push(tkLine(t, fin && fin.done[i] ? "rgba(120,230,120,.95)" : "rgba(255,110,90,.95)")); });
       }
       return o;
     }
@@ -752,14 +808,14 @@ export function mount(root, ctx) {
         canvas.width = Math.round(w * dpr); canvas.height = Math.round(hh * dpr); dirty = true;
         // war die ganze Karte zu sehen, bleibt das nach dem Größenwechsel (z. B. Vollbild) so
         if (cam && fitZ && Math.abs(cam.z - fitZ) < fitZ * 0.02 && !camTarget) cam = null;
-        if (cam) D.clampCam(cam, w, hh);
+        if (cam) D.clampCam(MAPC, cam, w, hh);
       }
-      if (!cam) { cam = D.fitCam(w, hh); fitZ = cam.z; }
+      if (!cam) { cam = D.fitCam(MAPC, w, hh); fitZ = cam.z; }
       if (camTarget) {
         const k = 0.18;
         cam.x += (camTarget.x - cam.x) * k; cam.y += (camTarget.y - cam.y) * k; cam.z += (camTarget.z - cam.z) * k;
         if (Math.abs(camTarget.x - cam.x) < 0.01 && Math.abs(camTarget.y - cam.y) < 0.01 && Math.abs(camTarget.z - cam.z) < 0.3) { cam = { ...camTarget }; camTarget = null; }
-        D.clampCam(cam, w, hh);
+        D.clampCam(MAPC, cam, w, hh);
         dirty = true;
       }
       const pulsing = !!(sel || hoverTk || (humanTurn() && ["setup", "tickets", "tunnel"].includes(G.phase)) || (G.phase === "over" && overView != null) || showTk);
@@ -913,12 +969,13 @@ export function mount(root, ctx) {
       const R = G.rules, P = G.players[G.cur];
       const box = h("div", { class: "is-hand zg-act" });
       if (G.phase === "turn" && sel && sel.kind === "route") {
-        const r = ROUTE_BY_ID[sel.id];
+        const r = MAPC.routeById[sel.id];
         put(box, h("div", { class: "is-hand-h" }, "🛤️ " + routeName(r), h("small", null, " · +" + E.routePoints(G, r) + " Punkte")),
           h("div", { class: "zg-rinfo" }, h("span", { class: "zg-sw", style: { background: COLOR_HEX[r.color] } }),
             plural(r.len, "Waggon", "Waggons") + " · " + (r.color === "gray" ? "beliebige Farbe" : COLOR_NAME[r.color]) +
             (r.tunnel && R.tunnels ? " · Tunnel" : "") + (r.ferry && R.ferries ? " · Fähre: mind. " + plural(r.ferry, "Lok", "Loks") : "")),
           payPicker(routeChoices(r)),
+          !E.locoOK(G, r) && R.locoUse !== "all" ? hint(R.locoUse === "tunnels" ? "Loks gelten auf dieser Karte nur in Tunneln." : "Loks gelten auf dieser Karte nur in Tunneln und auf Fähren.") : null,
           r.tunnel && R.tunnels ? hint("Tunnel: Danach werden " + R.tunnelReveal + " Karten aufgedeckt. Jede Lok und jede Karte deiner Farbe musst du zusätzlich zahlen – oder du verzichtest.") : null,
           h("div", { class: "is-row is-wrap" }, btn("✓ Bauen", confirmSel, "btn", { disabled: !payNow() }), btn("✕ Abbrechen", cancelSel, "btn ghost")));
       } else if (G.phase === "turn" && sel && sel.kind === "station") {
@@ -966,16 +1023,17 @@ export function mount(root, ctx) {
         tks.appendChild(h("div", { class: "zg-tk" + (done ? " done" : "") + (t.long ? " long" : ""), dataset: { t: t.id },
           onmouseenter: () => { hoverTk = t.id; dirty = true; }, onmouseleave: () => { if (hoverTk === t.id) { hoverTk = null; dirty = true; } },
           onclick: () => { hoverTk = hoverTk === t.id ? null : t.id; dirty = true; render(); } },
-          h("span", { class: "zg-tkst" }, done ? "✓" : "○"), h("span", { class: "zg-tkn" }, tkName(t)), h("b", { class: "zg-tkp" }, String(t.pts))));
+          h("span", { class: "zg-tkst" }, done ? "✓" : "○"), h("span", { class: "zg-tkn" }, tkName(t)),
+          h("b", { class: "zg-tkp", title: t.country ? t.alts.map(x => E.placeName(MAPC, x.c) + " " + x.pts).join(", ") : null }, t.country ? (done ? "+" + ts.val[i] + " / " + t.pts : t.min + "–" + t.pts) : String(t.pts))));
       });
-      const plus = ts ? ts.tickets.reduce((s, t, i) => s + (ts.done[i] ? t.pts : 0), 0) : 0, minus = ts ? ts.tickets.reduce((s, t, i) => s + (ts.done[i] ? 0 : t.pts), 0) : 0;
+      const plus = ts ? ts.val.reduce((s, x) => s + Math.max(0, x), 0) : 0, minus = ts ? ts.val.reduce((s, x) => s + Math.max(0, -x), 0) : 0;
       put(handEl,
         h("div", { class: "is-hand-h" }, humans() > 1 ? "Karten von " + P.name : "Deine Karten", h("small", null, " · " + E.handCount(P.hand))),
         cards,
         h("div", { class: "is-hand-h zg-tkh" }, humans() > 1 ? "Ziele von " + P.name : "Deine Ziele",
           ts ? h("small", null, " · " + ts.done.filter(Boolean).length + "/" + ts.tickets.length + " erfüllt (+" + plus + " / −" + minus + ")") : null),
         ts && ts.tickets.length ? tks : h("div", { class: "is-muted is-small" }, G.phase === "setup" ? "Erst Ziele wählen." : "Keine Ziele."),
-        ts && ts.borrowed.length ? h("div", { class: "is-muted is-small" }, "Mit Bahnhof mitgenutzt: " + ts.borrowed.map(id => routeName(ROUTE_BY_ID[id])).join(", ")) : null,
+        ts && ts.borrowed.length ? h("div", { class: "is-muted is-small" }, "Mit Bahnhof mitgenutzt: " + ts.borrowed.map(id => routeName(MAPC.routeById[id])).join(", ")) : null,
         ts && ts.tickets.length ? h("label", { class: "is-field is-check zg-showtk" }, h("input", { type: "checkbox", checked: showTk, onchange: e => { showTk = e.target.checked; dirty = true; } }), h("span", null, "Offene Ziele auf der Karte zeigen")) : null);
     }
     // Ziele wählen / Tunnel – als Leiste unten auf der Karte, damit die Karte sichtbar bleibt
@@ -992,14 +1050,14 @@ export function mount(root, ctx) {
       if (G.phase === "setup" || G.phase === "tickets") {
         const min = Math.min(G.phase === "setup" ? R.startKeep : R.keepTickets, G.offer.length);
         const row = h("div", { class: "zg-offer" }, G.offer.map(id => {
-          const t = E.ticketById(id), on = pick.has(id);
+          const t = E.ticketById(G, id), on = pick.has(id);
           return h("button", { type: "button", class: "zg-tcard" + (on ? " on" : "") + (t.long ? " long" : ""), dataset: { t: id },
             onmouseenter: () => { hoverTk = id; dirty = true; }, onmouseleave: () => { if (hoverTk === id) { hoverTk = null; dirty = true; } },
             onclick: () => { if (on) pick.delete(id); else pick.add(id); audio.play("click"); renderSheet(); dirty = true; } },
-            ticketCv(t, 104, 72), h("span", { class: "zg-tcn" }, tkName(t)), h("span", { class: "zg-tcp" }, (t.long ? "langes Ziel · " : "") + t.pts + " Punkte"), h("span", { class: "zg-tcchk" }, on ? "✓ behalten" : "abwerfen"));
+            ticketCv(t, 104, 72), h("span", { class: "zg-tcn" }, tkName(t)), h("span", { class: "zg-tcp" }, (t.long ? "langes Ziel · " : "") + (t.country ? t.alts.map(x => (M_short(x.c)) + " " + x.pts).join(" · ") : t.pts + " Punkte")), h("span", { class: "zg-tcchk" }, on ? "✓ behalten" : "abwerfen"));
         }));
         put(sheetEl,
-          h("div", { class: "zg-sh" }, h("b", null, G.phase === "setup" ? "Deine Startziele" : "Neue Ziele"), h("span", null, " – behalte mindestens " + min + ". Abgeworfene kommen unter den Stapel" + (G.offer.some(id => E.ticketById(id).long) ? ", lange Ziele aus dem Spiel." : "."))),
+          h("div", { class: "zg-sh" }, h("b", null, G.phase === "setup" ? "Deine Startziele" : "Neue Ziele"), h("span", null, " – behalte mindestens " + min + ". Abgeworfene kommen unter den Stapel" + (G.offer.some(id => E.ticketById(G, id).long) ? ", lange Ziele aus dem Spiel." : "."))),
           row,
           h("div", { class: "is-row is-wrap zg-shbtns" },
             btn("✓ " + (pick.size ? plural(pick.size, "Ziel", "Ziele") + " behalten" : "Ziele behalten"), keepTickets, "btn", { disabled: pick.size < min }),
@@ -1007,7 +1065,7 @@ export function mount(root, ctx) {
         sheetEl.hidden = false;
       } else if (G.phase === "tunnel" && G.tunnel) {
         revealEl.hidden = true;
-        const T = G.tunnel, r = ROUTE_BY_ID[T.route], P = G.players[G.cur], hd = P.hand, onlyLoco = T.pay.n === 0;
+        const T = G.tunnel, r = MAPC.routeById[T.route], P = G.players[G.cur], hd = P.hand, onlyLoco = T.pay.n === 0;
         const colorLeft = onlyLoco ? 0 : hd[T.pay.color] - T.pay.n, locoLeft = hd.loco - T.pay.locos;
         const minL = onlyLoco ? T.extra : Math.max(0, T.extra - colorLeft), maxL = Math.min(T.extra, locoLeft);
         const ok = minL <= maxL;
@@ -1073,31 +1131,33 @@ export function mount(root, ctx) {
       const order = G.players.map((p, i) => ({ p, i })).sort((a, b) => b.p.score - a.p.score);
       const w = G.players[G.winners[0]], R = G.rules;
       mHead(box, "🏆 " + G.winners.map(i => G.players[i].name).join(" & ") + (G.winners.length > 1 ? " gewinnen!" : " gewinnt!"), w.bot ? "Diesmal war ein Bot vorne." : "Glückwunsch – " + w.score + " Punkte!");
-      const f = p => p.final || { routes: p.score, plus: 0, minus: 0, express: 0, stations: 0, longest: 0, done: [] };
+      const f = p => p.final || { routes: p.score, plus: 0, minus: 0, express: 0, stations: 0, globe: 0, tour: 0, longest: 0, done: [], val: [] };
       put(box,
         h("div", { class: "bw-reswrap" }, h("table", { class: "is-result zg-result" },
           h("tr", null, h("th", null, ""), h("th", null, "Spieler"), h("th", { title: "Streckenpunkte" }, "🛤️"), h("th", { title: "Erfüllte Ziele" }, "🎫+"), h("th", { title: "Unerfüllte Ziele" }, "🎫−"),
-            R.stations ? h("th", { title: "Übrige Bahnhöfe" }, "🏠") : null, R.longest ? h("th", { title: "Europa-Express (längste Strecke)" }, "🚄") : null, h("th", null, "Summe")),
+            R.stations ? h("th", { title: "Übrige Bahnhöfe" }, "🏠") : null, R.longest ? h("th", { title: (MAPC.id === "europa" ? "Europa-Express" : "Bonus") + " (längste Strecke)" }, "🚄") : null,
+            R.globetrotter ? h("th", { title: "Globetrotter (meiste erfüllte Ziele)" }, "🌍") : null, R.grandTour ? h("th", { title: "Große Rundreise" }, "🔁") : null, h("th", null, "Summe")),
           order.map((o, k) => { const F = f(o.p); return h("tr", null, h("td", null, (k + 1) + "."), h("td", null, h("span", { class: "is-dot", style: { background: o.p.color } }), " " + o.p.name),
             h("td", null, String(F.routes)), h("td", { class: "zg-plus" }, "+" + F.plus), h("td", { class: "zg-minus" }, F.minus ? "−" + F.minus : "0"),
             R.stations ? h("td", null, "+" + F.stations) : null, R.longest ? h("td", { title: "Längste Strecke: " + F.longest }, F.express ? "+" + F.express + " (" + F.longest + ")" : "(" + F.longest + ")") : null,
+            R.globetrotter ? h("td", null, F.globe ? "+" + F.globe : "0") : null, R.grandTour ? h("td", { title: (F.tourN || 0) + " Rundreisen" }, F.tour ? "+" + F.tour + " (" + F.tourN + ")" : "0") : null,
             h("td", null, h("b", null, String(o.p.score)))); }))),
         h("div", { class: "zg-finals" }, order.map(o => {
           const F = f(o.p);
           return h("details", { class: "zg-final" }, h("summary", null, h("span", { class: "is-dot", style: { background: o.p.color } }), " " + o.p.name + " – " + o.p.tickets.length + " Ziele, " + (F.done || []).filter(Boolean).length + " erfüllt"),
-            h("div", { class: "zg-tks" }, o.p.tickets.map((id, i) => { const t = E.ticketById(id), d = F.done && F.done[i]; return h("div", { class: "zg-tk" + (d ? " done" : " fail") }, h("span", { class: "zg-tkst" }, d ? "✓" : "✗"), h("span", { class: "zg-tkn" }, tkName(t)), h("b", { class: "zg-tkp" }, (d ? "+" : "−") + t.pts)); })),
-            F.borrowed && F.borrowed.length ? h("div", { class: "is-muted is-small" }, "Bahnhof nutzt: " + F.borrowed.map(id => routeName(ROUTE_BY_ID[id])).join(", ")) : null);
+            h("div", { class: "zg-tks" }, o.p.tickets.map((id, i) => { const t = E.ticketById(G, id), d = F.done && F.done[i], v = F.val && F.val[i] != null ? F.val[i] : (d ? t.pts : -t.pts); return h("div", { class: "zg-tk" + (d ? " done" : " fail") }, h("span", { class: "zg-tkst" }, d ? "✓" : "✗"), h("span", { class: "zg-tkn" }, tkName(t) + (t.country && F.via && F.via[i] ? " (" + E.placeName(MAPC, F.via[i]) + ")" : "")), h("b", { class: "zg-tkp" }, (v >= 0 ? "+" : "−") + Math.abs(v))); })),
+            F.borrowed && F.borrowed.length ? h("div", { class: "is-muted is-small" }, "Bahnhof nutzt: " + F.borrowed.map(id => routeName(MAPC.routeById[id])).join(", ")) : null);
         })),
         h("div", { class: "is-row is-end is-wrap" },
-          btn("Karte ansehen", () => { modalKey = "closed-over"; modalEl.hidden = true; modalEl.textContent = ""; overView = G.winners[0]; camTarget = D.fitCam(bw(), bh()); fitZ = camTarget.z; render(); }),
+          btn("Karte ansehen", () => { modalKey = "closed-over"; modalEl.hidden = true; modalEl.textContent = ""; overView = G.winners[0]; camTarget = D.fitCam(MAPC, bw(), bh()); fitZ = camTarget.z; render(); }),
           btn("Zur Übersicht", () => show(lobby)),
           btn("Revanche", () => startGame(), "btn")));
     }
 
     if (window.__isDebug) window.__zg = {
       get G() { return G; }, get cam() { return cam; }, E, D, board: boardEl, act: humanAct,
-      routeXY: id => { const [x, y] = routeMid(ROUTE_BY_ID[id]); return worldClient(x, y); },
-      cityXY: id => worldClient(CITIES[id].x, CITIES[id].y),
+      routeXY: id => { const [x, y] = routeMid(MAPC.routeById[id]); return worldClient(x, y); },
+      cityXY: id => worldClient(MAPC.cities[id].x, MAPC.cities[id].y),
       setCam: c => { cam = { ...c }; dirty = true; },
       rerender: () => render()
     };

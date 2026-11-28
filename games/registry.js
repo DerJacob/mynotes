@@ -73,9 +73,9 @@ export const GAMES = [
     id: "zug",
     title: "Zug um Zug Europa",
     emoji: "🚂",
-    desc: "Wagenkarten sammeln, Strecken durch das Europa von 1901 bauen und geheime Ziele verbinden – mit Tunneln, Fähren und Bahnhöfen.",
-    more: "Die Europa-Karte mit 47 Städten und 101 Strecken, Zielkarten samt langen Zielen, Europa-Express, Bots in zwei Stärken, mehrere Menschen an einem Gerät (mit verdeckten Karten) und ein Regel-Editor mit Vorlagen.",
-    load: () => import("./zug.js?v=1"),
+    desc: "Wagenkarten sammeln, Strecken bauen und geheime Ziele verbinden – auf den Karten Europa, USA, Schweiz und Indien mit ihren Original-Regeln.",
+    more: "Vier Spielpläne: Europa (Tunnel, Fähren, Bahnhöfe), USA (das Original), Schweiz (Loks nur für Tunnel, Länder-Ziele) und Indien (Fähren, Große Rundreise). Bots in zwei Stärken, mehrere Menschen an einem Gerät (mit verdeckten Karten) und ein Regel-Editor mit Vorlagen.",
+    load: () => import("./zug.js?v=2"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
