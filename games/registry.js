@@ -70,6 +70,23 @@ export const GAMES = [
     }
   },
   {
+    id: "zug",
+    title: "Zug um Zug Europa",
+    emoji: "🚂",
+    desc: "Wagenkarten sammeln, Strecken durch das Europa von 1901 bauen und geheime Ziele verbinden – mit Tunneln, Fähren und Bahnhöfen.",
+    more: "Die Europa-Karte mit 47 Städten und 101 Strecken, Zielkarten samt langen Zielen, Europa-Express, Bots in zwei Stärken, mehrere Menschen an einem Gerät (mit verdeckten Karten) und ein Regel-Editor mit Vorlagen.",
+    load: () => import("./zug.js?v=1"),
+    summary: r => {
+      if (!r) return "Noch nicht gespielt";
+      const s = r.saved ? "Spiel läuft · " : "";
+      return s + (r.played ? fmt(r.wins || 0) + (r.wins === 1 ? " Sieg" : " Siege") + " · " + fmt(r.played) + (r.played === 1 ? " Spiel" : " Spiele") : "Noch kein Spiel beendet");
+    },
+    merge: (a, b) => {
+      const n = (b.t || 0) >= (a.t || 0) ? b : a;
+      return { played: Math.max(a.played || 0, b.played || 0), wins: Math.max(a.wins || 0, b.wins || 0), saved: n.saved || null, last: n.last, rulesets: n.rulesets || [] };
+    }
+  },
+  {
     id: "zivilisation",
     title: "Zivilisation",
     emoji: "🏛️",

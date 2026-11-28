@@ -602,3 +602,112 @@ select.is-input { padding-right: 6px; }
 @media (max-width: 560px) { .bw-banner { height: 120px; } .bw-herotitle { font-size: 1.4rem; padding: 18px 12px 8px; } }
 .bw-board .is-banner { background: rgba(38, 24, 10, .8); border: 1px solid rgba(255, 230, 180, .18); }
 @media (max-width: 980px) { .bw-board .is-banner { top: 10px; right: auto; max-width: calc(100% - 20px); font-size: .78rem; } }
+
+/* ---------------- Zug um Zug Europa ---------------- */
+.zg-board { background: #3b2b1d; height: auto; aspect-ratio: 37 / 28; max-height: calc(100vh - 150px); min-height: 300px; }
+.is-game:fullscreen .zg-board, .is-game.pseudo-full .zg-board { max-height: none; aspect-ratio: auto; }
+.zg-board .is-banner { background: rgba(38, 24, 10, .82); border: 1px solid rgba(255, 230, 180, .18); }
+.zg-lr { background: #c0392b; color: #fff; border-radius: 8px; padding: 1px 7px; font-size: .74rem; font-weight: 700; }
+.zg-banner { height: 190px; background: #6aa3b8; }
+.zg-cv { display: block; }
+.zg-mat { display: flex; flex-direction: column; gap: 10px; }
+.zg-matcards { display: flex; flex-wrap: wrap; gap: 6px; }
+.zg-matc { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: .72rem; color: var(--muted); }
+.zg-matlist { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: .86rem; }
+.zg-matt { display: flex; gap: 10px; flex-wrap: wrap; }
+.zg-mattk { display: flex; flex-direction: column; gap: 3px; font-size: .74rem; color: var(--muted); }
+.zg-ptsgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; margin-bottom: 8px; }
+.zg-ptsf { display: flex; flex-direction: column; gap: 3px; font-size: .8rem; color: var(--muted); }
+.zg-stats { gap: 7px; }
+.zg-proj { color: var(--accent); font-weight: 650; }
+.zg-click { cursor: pointer; }
+.zg-market { gap: 6px; }
+.zg-mh small { font-weight: 400; color: var(--muted); }
+.zg-face { display: flex; gap: 4px; align-items: flex-end; flex-wrap: wrap; }
+.zg-card { position: relative; padding: 0; border: 0; background: none; border-radius: 7px; line-height: 0; box-shadow: 0 2px 5px rgba(0, 0, 0, .35); transition: transform .12s, box-shadow .12s; }
+.zg-card:disabled { cursor: default; }
+.zg-card.can { cursor: pointer; }
+.zg-card.can:hover { transform: translateY(-5px); box-shadow: 0 6px 12px rgba(0, 0, 0, .4); }
+.zg-card.off { opacity: .45; }
+.zg-deck { margin-left: 6px; }
+.zg-deck small { position: absolute; right: -5px; top: -6px; background: #2c3b29; color: #f6e7b8; font-size: .66rem; font-weight: 700; padding: 1px 5px; border-radius: 8px; line-height: 1.3; }
+.zg-new { animation: zg-flip .5s ease-out; }
+@keyframes zg-flip { 0% { transform: rotateY(90deg) translateY(-10px); opacity: .2; } 100% { transform: none; opacity: 1; } }
+.zg-tkrow { display: flex; }
+.zg-tkbtn small { color: var(--muted); font-weight: 400; }
+.zg-act { gap: 8px; }
+.zg-rinfo { display: flex; align-items: center; gap: 6px; font-size: .84rem; }
+.zg-sw { width: 16px; height: 10px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, .4); display: inline-block; }
+.zg-paybox { display: flex; flex-direction: column; gap: 6px; }
+.zg-pay { display: flex; flex-wrap: wrap; gap: 5px; }
+.zg-pc { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px 3px 4px; border-radius: 9px; border: 2px solid var(--line-strong); background: var(--surface2, var(--hover)); color: var(--text); font: inherit; font-size: .8rem; cursor: pointer; }
+.zg-pc small { color: var(--muted); }
+.zg-pc.on { border-color: var(--accent); background: var(--accent-soft); }
+.zg-step { font-size: .84rem; }
+.zg-sum { font-size: .86rem; }
+.zg-handbox { gap: 6px; }
+.zg-hand { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px; justify-items: center; padding-top: 4px; }
+.zg-hc { position: relative; line-height: 0; border-radius: 6px; transition: opacity .2s; }
+.zg-hc.zero { opacity: .28; }
+.zg-hc b { position: absolute; right: -4px; bottom: -5px; min-width: 16px; text-align: center; background: #241a10; color: #fff; border-radius: 8px; font-size: .7rem; line-height: 1.35; padding: 0 3px; }
+.zg-hc.use { box-shadow: 0 0 0 2px var(--accent); }
+.zg-hc i { position: absolute; left: 50%; top: -9px; transform: translateX(-50%); font-style: normal; background: var(--accent); color: #fff; border-radius: 7px; font-size: .64rem; line-height: 1.3; padding: 0 4px; font-weight: 700; }
+.zg-tkh { margin-top: 4px; }
+.zg-tks { display: flex; flex-direction: column; gap: 3px; }
+.zg-tk { display: flex; align-items: center; gap: 7px; padding: 4px 8px; border-radius: 8px; font-size: .82rem; background: var(--surface2, var(--hover)); cursor: default; }
+.zg-tks .zg-tk[data-t] { cursor: pointer; }
+.zg-tk.long { box-shadow: inset 3px 0 0 #b88a2a; }
+.zg-tk.done { background: rgba(46, 154, 68, .16); }
+.zg-tk.fail { background: rgba(198, 40, 40, .12); }
+.zg-tkst { width: 14px; text-align: center; font-weight: 800; color: var(--muted); }
+.zg-tk.done .zg-tkst { color: #2e9a44; }
+.zg-tk.fail .zg-tkst { color: #c62828; }
+.zg-tkn { flex: 1; min-width: 0; }
+.zg-tkp { font-size: .8rem; }
+.zg-showtk { font-size: .8rem; }
+.zg-tip { position: absolute; z-index: 3; pointer-events: none; background: rgba(28, 20, 12, .92); color: #fff; font-size: .78rem; padding: 4px 9px; border-radius: 8px; white-space: nowrap; box-shadow: 0 2px 8px rgba(0, 0, 0, .35); }
+.zg-tip[hidden] { display: none; }
+.zg-reveal { position: absolute; left: 50%; top: 58px; transform: translateX(-50%); z-index: 4; background: rgba(28, 20, 12, .9); color: #fff; border-radius: 14px; padding: 10px 16px; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; box-shadow: 0 6px 20px rgba(0, 0, 0, .45); }
+.zg-reveal[hidden] { display: none; }
+.zg-reveal.in { animation: zg-pop .3s ease-out; }
+@keyframes zg-pop { 0% { transform: translateX(-50%) scale(.8); opacity: 0; } 100% { transform: translateX(-50%) scale(1); opacity: 1; } }
+.zg-rh { font-weight: 700; font-size: .9rem; }
+.zg-rt { font-size: .86rem; }
+.zg-rcards { display: flex; gap: 8px; }
+.zg-rc { line-height: 0; border-radius: 7px; }
+.zg-reveal .zg-rc { animation: zg-flip .45s ease-out both; }
+.zg-rc.hit { box-shadow: 0 0 0 3px #ff5a4a, 0 0 14px rgba(255, 90, 74, .7); }
+.zg-sheet { position: absolute; left: 10px; right: 64px; bottom: 10px; z-index: 4; background: rgba(28, 20, 12, .92); color: #fff; border-radius: 14px; padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; max-height: 62%; overflow: auto; box-shadow: 0 6px 20px rgba(0, 0, 0, .45); font-size: .86rem; }
+.zg-sheet[hidden] { display: none; }
+.zg-sheet .is-warn { color: #ffb4a6; }
+.zg-sh span { opacity: .85; }
+.zg-offer { display: flex; gap: 8px; flex-wrap: wrap; }
+.zg-tcard { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 6px 5px; border-radius: 11px; border: 2px solid rgba(255, 255, 255, .15); background: rgba(255, 255, 255, .06); color: #fff; font: inherit; font-size: .78rem; cursor: pointer; width: 122px; }
+.zg-tcard:hover { border-color: rgba(255, 255, 255, .4); }
+.zg-tcard.on { border-color: #ffd54a; background: rgba(255, 213, 74, .16); }
+.zg-tcard.long .zg-tcp { color: #f0c76a; }
+.zg-tcn { font-weight: 650; text-align: center; line-height: 1.2; }
+.zg-tcp { opacity: .8; font-size: .72rem; }
+.zg-tcchk { font-size: .72rem; opacity: .7; }
+.zg-tcard.on .zg-tcchk { color: #ffd54a; opacity: 1; font-weight: 700; }
+.zg-shbtns .btn.ghost { color: #fff; border-color: rgba(255, 255, 255, .35); }
+.zg-flycard { position: fixed; z-index: 61; line-height: 0; border-radius: 7px; box-shadow: 0 6px 16px rgba(0, 0, 0, .45); will-change: transform; }
+.zg-ptschip { width: auto; min-width: 30px; padding: 0 6px; font-weight: 800; font-size: .9rem; }
+.zg-result td, .zg-result th { white-space: nowrap; }
+.zg-plus { color: #2e9a44; }
+.zg-minus { color: #c62828; }
+.zg-finals { display: flex; flex-direction: column; gap: 4px; }
+.zg-final summary { cursor: pointer; font-size: .88rem; }
+.zg-final .zg-tks { margin: 6px 0 4px; }
+@media (max-width: 980px) {
+  .zg-side > .is-players { order: 4; }
+  .zg-side > .zg-logwrap { order: 5; }
+}
+@media (max-width: 560px) {
+  .zg-board { aspect-ratio: 1 / 1; max-height: 80vh; }
+  .zg-sheet { right: 10px; max-height: 72%; }
+  .zg-tcard { width: 104px; }
+  .zg-banner { height: 130px; }
+  .zg-card canvas { width: 40px !important; height: 60px !important; }
+}
+@media (prefers-reduced-motion: reduce) { .zg-new, .zg-reveal .zg-rc, .zg-reveal.in { animation: none; } }

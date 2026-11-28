@@ -91,6 +91,14 @@ export function createAudio() {
     whoosh() { noise(0.55, { filter: "bandpass", f: 400, sweep: 2600, q: 1.2, vol: 0.22 }); },
     oink() { tone(330, 0.12, { type: "square", slide: 220, vol: 0.06, lp: 900 }); tone(300, 0.14, { type: "square", slide: 200, vol: 0.06, lp: 900, delay: 0.16 }); },
     scroll() { noise(0.1, { filter: "bandpass", f: 1800, q: 1.5, vol: 0.16 }); noise(0.12, { filter: "bandpass", f: 1400, q: 1.5, vol: 0.14, delay: 0.12 }); tone(660, 0.25, { vol: 0.08, delay: 0.22, type: "triangle" }); },
+    chug() { const now = performance.now(); if (now - lastSoft < 60) return; lastSoft = now; noise(0.06, { filter: "lowpass", f: 700, vol: 0.32 }); tone(105, 0.1, { slide: 70, vol: 0.3 }); noise(0.04, { f: 3200, q: 4, vol: 0.08, delay: 0.05 }); },
+    whistle() {
+      const vib = (f, d) => { tone(f, 0.75, { type: "sawtooth", vol: 0.06, lp: 2200, attack: 0.06, delay: d }); tone(f * 1.26, 0.75, { type: "sawtooth", vol: 0.045, lp: 2400, attack: 0.06, delay: d }); };
+      vib(587, 0); vib(587, 0.85); noise(0.7, { filter: "bandpass", f: 2600, q: 0.8, vol: 0.06, attack: 0.05 }); noise(0.7, { filter: "bandpass", f: 2600, q: 0.8, vol: 0.06, attack: 0.05, delay: 0.85 });
+    },
+    rumble() { noise(1.1, { filter: "lowpass", f: 260, sweep: 120, vol: 0.5, attack: 0.15 }); tone(55, 1.0, { slide: 42, vol: 0.25, attack: 0.1 }); },
+    shuffle() { for (let i = 0; i < 9; i++) noise(0.05, { filter: "bandpass", f: 2400 + Math.random() * 1200, q: 1.4, vol: 0.12, delay: i * 0.045 }); },
+    ticket() { noise(0.12, { filter: "bandpass", f: 1600, q: 1.2, vol: 0.14 }); tone(740, 0.22, { vol: 0.08, type: "triangle", delay: 0.08 }); },
     win() {
       [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.25, { type: "triangle", vol: 0.16, delay: i * 0.13 }));
       [523, 659, 784, 1047].forEach(f => tone(f, 1.1, { type: "triangle", vol: 0.1, delay: 0.6 }));
