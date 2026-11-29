@@ -6,12 +6,13 @@
 // Spielstände liegen verschlüsselt im Drive (Datei „mynotes-games.enc“, nur die Web-App schreibt sie),
 // nicht im Browser. Im Demo-Modus bleiben sie nur im Arbeitsspeicher.
 // =====================================================================
-import { GAMES } from "./registry.js?v=28";
+import { GAMES, CATEGORIES } from "./registry.js?v=29";
 
 const FORMAT = "mynotes-games";
 let api = null;      // Schnittstelle zur App (kommt bei jedem render() neu)
 let cur = null;      // laufendes Spiel { id, main, root, handle }
 let cssDone = false;
+let catFilter = "all"; // gewählte Kategorie auf der Spieleseite (nur solange die App offen ist)
 
 // ---------------------------------------------------------------------
 // Spielstand
@@ -113,7 +114,7 @@ function ensureCss() {
   cssDone = true;
   const link = document.createElement("link");
   link.rel = "stylesheet";
-  link.href = new URL("./games.css?v=25", import.meta.url).href;
+  link.href = new URL("./games.css?v=26", import.meta.url).href;
   document.head.appendChild(link);
 }
 
@@ -133,17 +134,44 @@ export function render(main, apiIn) {
 // ---------------------------------------------------------------------
 function renderCatalog(main) {
   const { h, icon, mainBar, openNav, replace } = api;
-  const grid = h("div", { class: "game-grid" });
   const sums = new Map();
-  for (const g of GAMES) {
+  const card = g => {
     const sum = h("div", { class: "game-sum" }, g.soon ? "Kommt bald" : "");
     sums.set(g.id, sum);
-    grid.appendChild(h("button", {
+    return h("button", {
       class: "game-card", type: "button", disabled: !!g.soon, title: g.soon ? "Noch nicht spielbar" : g.more ? g.title + " – " + g.more : g.title + " spielen",
       onclick: () => api.open(g.id)
     }, h("div", { class: "game-emoji", "aria-hidden": "true" }, g.emoji),
-    h("div", { class: "game-info" }, h("div", { class: "game-name" }, g.title), h("div", { class: "game-desc" }, g.desc), sum)));
+    h("div", { class: "game-info" }, h("div", { class: "game-name" }, g.title), h("div", { class: "game-desc" }, g.desc), sum));
+  };
+  // Abschnitte je Kategorie (Spiele ohne bekannte Kategorie landen unter „Weitere“)
+  const cats = CATEGORIES.filter(c => GAMES.some(g => g.cat === c.id));
+  const rest = GAMES.filter(g => !CATEGORIES.some(c => c.id === g.cat));
+  if (rest.length) cats.push({ id: "mehr", title: "Weitere", emoji: "✨", desc: "" });
+  const gamesOf = c => c.id === "mehr" ? rest : GAMES.filter(g => g.cat === c.id);
+  if (catFilter !== "all" && !cats.some(c => c.id === catFilter)) catFilter = "all";
+  const secs = new Map();
+  const list = h("div", { class: "game-sections" });
+  for (const c of cats) {
+    const games = gamesOf(c), playable = games.filter(g => !g.soon).length;
+    const sec = h("section", { class: "game-sec", "data-cat": c.id },
+      h("div", { class: "game-sec-h" },
+        h("span", { class: "game-sec-emoji", "aria-hidden": "true" }, c.emoji),
+        h("div", null, h("h2", { class: "game-sec-title" }, c.title, h("span", { class: "game-sec-n" }, String(playable))), c.desc ? h("p", { class: "game-sec-desc" }, c.desc) : null)),
+      h("div", { class: "game-grid" }, games.map(card)));
+    secs.set(c.id, sec);
+    list.appendChild(sec);
   }
+  const chips = h("div", { class: "game-cats", role: "tablist", "aria-label": "Kategorien" });
+  const drawChips = () => {
+    chips.textContent = "";
+    const chip = (id, label, n) => h("button", { class: "game-cat" + (catFilter === id ? " on" : ""), type: "button", role: "tab", "aria-selected": String(catFilter === id),
+      onclick: () => { catFilter = id; drawChips(); for (const [k, el] of secs) el.hidden = catFilter !== "all" && catFilter !== k; } }, label, h("span", { class: "game-cat-n" }, String(n)));
+    chips.appendChild(chip("all", "Alle", GAMES.filter(g => !g.soon).length));
+    for (const c of cats) chips.appendChild(chip(c.id, c.emoji + " " + c.title, gamesOf(c).filter(g => !g.soon).length));
+  };
+  drawChips();
+  for (const [k, el] of secs) el.hidden = catFilter !== "all" && catFilter !== k;
   const bar = mainBar(
     h("button", { class: "icon-btn only-narrow", onclick: openNav, title: "Menü", "aria-label": "Menü" }, icon("menu")),
     h("div", { class: "crumbs" }, h("b", { style: { color: "var(--text)", fontSize: "1.05rem", padding: "0 6px" } }, "Spiele")));
@@ -151,10 +179,10 @@ function renderCatalog(main) {
     h("h1", { class: "game-h1" }, "Spiele"),
     h("p", { class: "game-lead" }, "Kleine Spiele für zwischendurch. Sie laufen komplett hier im Browser. " +
       (api.demo ? "Im Demo-Modus bleiben Rekorde nur bis zum Schließen des Tabs." : "Rekorde liegen verschlüsselt in deinem Drive – nicht im Browser.")),
-    grid));
+    chips, list));
   replace(main, bar, scroller);
   ensureLoaded().then(data => {
-    if (!main.contains(grid)) return;
+    if (!main.contains(list)) return;
     for (const g of GAMES) if (!g.soon && g.summary) sums.get(g.id).textContent = g.summary(data.games[g.id]);
   });
 }
@@ -186,7 +214,8 @@ function renderGame(main, game) {
       blocked: api.blocked || (() => false),   // true, solange ein Dialog/Menü der App offen ist
       record: data.games[game.id] || null,
       save: rec => save(game.id, rec),
-      exit: () => api.open(null)
+      exit: () => api.open(null),
+      open: id => api.open(id)
     });
   }).catch(e => {
     if (cur !== me) return;

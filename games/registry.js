@@ -5,14 +5,24 @@
 //   summary  Zeile auf der Karte aus dem gespeicherten Stand (oder leer)
 //   merge    optional: zwei Stände zusammenführen (z. B. von zwei PCs) – ohne merge gewinnt der neuere
 //   soon     true = steht schon im Katalog, ist aber noch nicht spielbar
+//   cat      Kategorie (siehe CATEGORIES) – bestimmt den Abschnitt auf der Spieleseite
 // =====================================================================
 import { summary as worldsSummary, mergeRecords } from "./sandbox-worlds.js?v=10";
+import { PUZZLES, PUZZLE_ORDER } from "./raetsel-data.js?v=1";
+
+/** Abschnitte der Spieleseite (in dieser Reihenfolge) */
+export const CATEGORIES = [
+  { id: "brett", title: "Brettspiele", emoji: "🎲", desc: "Klassiker vom Spieltisch – gegen Bots oder zu mehreren an einem Gerät." },
+  { id: "pc", title: "PC-Spiele", emoji: "🎮", desc: "Action, Bauen und Strategie – mit Tastatur, Maus oder Touch." },
+  { id: "denk", title: "Denkspiele", emoji: "🧩", desc: "Knobeleien und Logikrätsel. Mit Tipp und Lösung, wenn es hakt." }
+];
 
 const fmt = n => new Intl.NumberFormat("de-DE").format(n);
 
 export const GAMES = [
   {
     id: "tetris",
+    cat: "pc",
     title: "Tetris",
     emoji: "🧱",
     desc: "Steine drehen, Reihen füllen. Mit Halten, Schatten-Stein und Steuerung per Tastatur oder Touch.",
@@ -26,6 +36,7 @@ export const GAMES = [
   },
   {
     id: "sandbox",
+    cat: "pc",
     title: "Blockdorf",
     emoji: "⛏️",
     desc: "Abbauen, handwerken, bauen und kämpfen in einer hohen Pixelwelt – mit Höhlen, Ozean, Dörfern, Redstone, Tränken, Nether und Ende.",
@@ -36,6 +47,7 @@ export const GAMES = [
   },
   {
     id: "insel",
+    cat: "brett",
     title: "Inselsiedler",
     emoji: "🏝️",
     desc: "Siedeln, handeln, bauen nach den Regeln des Brettspiel-Klassikers – gegen Bots, mit eigenen Regeln und Insel-Editor.",
@@ -54,6 +66,7 @@ export const GAMES = [
   },
   {
     id: "burg",
+    cat: "brett",
     title: "Burgen & Wege",
     emoji: "🏰",
     desc: "Plättchen legen, Städte, Straßen und Klöster bauen – nach den Regeln des Lege-Klassikers, mit allen Big-Box-Erweiterungen.",
@@ -71,6 +84,7 @@ export const GAMES = [
   },
   {
     id: "zug",
+    cat: "brett",
     title: "Zug um Zug",
     emoji: "🚂",
     desc: "Wagenkarten sammeln, Strecken bauen und geheime Ziele verbinden – auf den Karten Europa, USA, Schweiz, Indien, Deutschland und NRW.",
@@ -88,6 +102,7 @@ export const GAMES = [
   },
   {
     id: "mono",
+    cat: "brett",
     title: "Monopoly",
     emoji: "🎩",
     desc: "Straßen kaufen, Häuser und Hotels bauen, Miete kassieren – von der Badstraße bis zur Schlossallee.",
@@ -105,9 +120,38 @@ export const GAMES = [
   },
   {
     id: "zivilisation",
+    cat: "pc",
     title: "Zivilisation",
     emoji: "🏛️",
     desc: "Ein Rundenstrategiespiel: Städte gründen, Forschung, Handel und Reiche – das bauen wir als Nächstes.",
     soon: true
-  }
+  },
+  ...PUZZLE_ORDER.map(puzzleEntry)
 ];
+
+/** Katalog-Eintrag für ein Rätsel aus raetsel-data.js (alle teilen sich raetsel.js) */
+function puzzleEntry(id) {
+  const P = PUZZLES[id], n = P.levels.length;
+  const stars = k => "★".repeat(k) + "☆".repeat(3 - k);
+  return {
+    id, cat: "denk", title: P.title, emoji: P.emoji, desc: P.desc,
+    more: n > 1 ? n + " Stufen: " + P.levels.map(l => l.name).join(", ") : undefined,
+    load: () => import("./raetsel.js?v=1").then(m => ({ mount: (root, ctx) => m.mount(root, ctx, id) })),
+    summary: r => {
+      const lv = (r && r.levels) || {}, done = P.levels.filter(l => lv[l.id]);
+      if (!done.length) return r && r.tries ? "Noch nicht gelöst · " + fmt(r.tries) + (r.tries === 1 ? " Versuch" : " Versuche") : "Noch nicht gelöst";
+      if (n === 1) { const L = lv[P.levels[0].id]; return "Gelöst " + stars(L.stars || 1) + " · beste Lösung " + fmt(L.best) + " " + (P.levels[0].limit ? "Min." : P.levels[0].kind === "jugs" ? "Züge" : "Fahrten"); }
+      const st = done.reduce((a, l) => a + (lv[l.id].stars || 1), 0);
+      return done.length + " von " + n + " Stufen gelöst · " + st + " von " + 3 * n + " ★";
+    },
+    merge: (a, b) => {
+      const levels = { ...(a.levels || {}) };
+      for (const [k, v] of Object.entries(b.levels || {})) {
+        const o = levels[k];
+        levels[k] = o ? { best: Math.min(o.best, v.best), stars: Math.max(o.stars || 1, v.stars || 1) } : v;
+      }
+      const n2 = (b.t || 0) >= (a.t || 0) ? b : a;
+      return { levels, tries: Math.max(a.tries || 0, b.tries || 0), last: n2.last };
+    }
+  };
+}

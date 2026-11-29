@@ -106,6 +106,14 @@ export function createAudio() {
     jail() { [0, 0.12].forEach(d => { tone(220, 0.35, { type: "square", vol: 0.05, lp: 1400, delay: d }); noise(0.08, { f: 3200, q: 6, vol: 0.2, delay: d }); }); tone(110, 0.5, { slide: 80, vol: 0.2, delay: 0.25 }); },
     build() { knock(0, 190); tone(1047, 0.25, { vol: 0.1, type: "triangle", delay: 0.09 }); },
     hotel() { knock(0, 150); knock(0.09, 140); [784, 988, 1175, 1568].forEach((f, i) => tone(f, 0.4, { vol: 0.11, type: "triangle", delay: 0.12 + i * 0.06 })); },
+    // Denkspiele
+    row() { noise(0.35, { filter: "bandpass", f: 900, sweep: 400, q: 0.8, vol: 0.14, attack: 0.08 }); tone(180, 0.12, { slide: 140, vol: 0.06, delay: 0.05 }); },
+    splash() { noise(0.25, { filter: "highpass", f: 1800, vol: 0.16 }); noise(0.4, { filter: "lowpass", f: 900, vol: 0.12, delay: 0.03 }); },
+    step() { const now = performance.now(); if (now - lastSoft < 90) return; lastSoft = now; noise(0.05, { filter: "lowpass", f: 500 + Math.random() * 300, vol: 0.18 }); tone(140, 0.05, { vol: 0.05 }); },
+    pour() { noise(0.7, { filter: "bandpass", f: 1400, sweep: 2600, q: 1.6, vol: 0.12, attack: 0.06 }); for (let k = 0; k < 5; k++) tone(700 + Math.random() * 900, 0.05, { vol: 0.025, type: "sine", delay: 0.08 + k * 0.11 }); },
+    chomp() { knock(0, 120); knock(0.14, 110); tone(220, 0.35, { slide: 90, type: "sawtooth", vol: 0.08, lp: 900, delay: 0.25 }); },
+    pop() { tone(620, 0.08, { slide: 900, vol: 0.09, type: "triangle" }); },
+    lampOut() { tone(330, 0.5, { slide: 80, type: "triangle", vol: 0.12 }); noise(0.2, { f: 3000, q: 3, vol: 0.06 }); },
     broke() { [392, 349, 311, 262].forEach((f, i) => tone(f, 0.32, { type: "sawtooth", vol: 0.07, lp: 1200, delay: i * 0.17 })); tone(80, 0.9, { slide: 50, vol: 0.25, delay: 0.6 }); },
     win() {
       [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.25, { type: "triangle", vol: 0.16, delay: i * 0.13 }));
