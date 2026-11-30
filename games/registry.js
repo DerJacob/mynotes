@@ -119,6 +119,24 @@ export const GAMES = [
     }
   },
   {
+    id: "wirt",
+    cat: "brett",
+    title: "Monopoly Wirtschaft",
+    emoji: "📈",
+    desc: "Monopoly mit echter Wirtschaft: Aktienkurse, Konjunktur, Energie und Heizkosten, Kredite – und Steuern, bei denen man tricksen kann.",
+    more: "Eigenes Brett mit acht Branchen von Handwerk bis Tech, deren Kurse die Mieten bestimmen. Konjunktur und Leitzins schwanken, Jahreszeiten treiben die Heizkosten, Kohle-, Gas-, Solar- und Windkraftwerke liefern Strom. Aktien mit Dividende, Bankkredite, Umsatz als passives Einkommen und eine Quartalsabrechnung über dem Start. Bei der Steuer: ehrlich, Steuerberater oder Tricksen mit Prüfungsrisiko. Bots, die handeln und spekulieren, Regel-Editor mit Vorlagen.",
+    load: () => import("./wirt.js?v=1"),
+    summary: r => {
+      if (!r) return "Noch nicht gespielt";
+      const s = r.saved ? "Spiel läuft · " : "";
+      return s + (r.played ? fmt(r.wins || 0) + (r.wins === 1 ? " Sieg" : " Siege") + " · " + fmt(r.played) + (r.played === 1 ? " Spiel" : " Spiele") : "Noch kein Spiel beendet");
+    },
+    merge: (a, b) => {
+      const n = (b.t || 0) >= (a.t || 0) ? b : a;
+      return { played: Math.max(a.played || 0, b.played || 0), wins: Math.max(a.wins || 0, b.wins || 0), saved: n.saved || null, last: n.last, rulesets: n.rulesets || [] };
+    }
+  },
+  {
     id: "zivilisation",
     cat: "pc",
     title: "Zivilisation",

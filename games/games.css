@@ -968,3 +968,70 @@ select.is-input { padding-right: 6px; }
   .rk-modal-body { max-height: 68vh; }
 }
 .mo-tdebt { color: var(--accent); font-weight: 600; } .mo-odebt { color: var(--accent); font-weight: 600; }
+
+/* ===== Monopoly Wirtschaft ===== */
+.wi .mo-board.wi-board { background: radial-gradient(ellipse at center, #2c4260 0%, #1a2840 70%, #121c2c 100%); }
+.wi .mo-board .is-banner { background: rgba(18, 30, 48, .9); border-color: rgba(200, 220, 255, .2); }
+.wi-herobox .wi-banner { background: #1a2840; }
+.wi-pl .wi-stats { display: flex; flex-wrap: wrap; gap: 2px 9px; font-size: .74rem; }
+.wi-wealth { color: var(--muted); }
+.wi-mbtns .btn { padding-left: 9px; padding-right: 9px; }
+.wi-tax { display: flex; flex-direction: column; gap: 6px; }
+.wi-taxbtn { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; align-items: center; text-align: left; padding: 8px 11px; border-radius: 10px; border: 1px solid var(--line-strong, var(--line)); background: var(--surface2); color: inherit; cursor: pointer; font: inherit; }
+.wi-taxbtn:hover { background: var(--hover); }
+.wi-taxbtn .wi-taxl { font-weight: 650; }
+.wi-taxbtn b { font-size: 1.02rem; }
+.wi-taxbtn small { grid-column: 1 / -1; color: var(--muted); font-size: .76rem; line-height: 1.3; }
+.wi-taxbtn.honest { border-color: rgba(47, 154, 72, .55); }
+.wi-taxbtn.advisor { border-color: rgba(43, 111, 181, .6); }
+.wi-taxbtn.evade { border-color: rgba(217, 83, 79, .6); }
+.wi-rcard { width: 260px; max-width: 86vw; border-radius: 12px; padding: 10px 14px 12px; box-sizing: border-box; background: linear-gradient(#f7fbff, #dfeaf6); color: #1d2a3a; border: 3px solid rgba(0, 0, 0, .15); box-shadow: inset 0 0 0 4px rgba(255, 255, 255, .5); display: flex; flex-direction: column; gap: 6px; font-size: .86rem; }
+.wi-rcard-h { font-weight: 800; letter-spacing: .08em; text-transform: uppercase; font-size: .74rem; opacity: .8; text-align: center; }
+.wi-rcard-n { display: flex; align-items: center; gap: 7px; }
+.wi-rcard-n small { margin-left: auto; opacity: .7; }
+.wi-rlist { display: flex; flex-direction: column; gap: 2px; }
+.wi-rline, .wi-rsum, .wi-bline { display: flex; justify-content: space-between; gap: 10px; }
+.wi-rline b, .wi-rsum b, .wi-bline b { white-space: nowrap; }
+.wi-rsum { border-top: 1px solid rgba(127, 127, 127, .35); padding-top: 4px; font-weight: 700; }
+.wi .pos { color: #2f9a48; } .wi .neg { color: #d9534f; }
+.wi-rcard .pos { color: #1f7a38; } .wi-rcard .neg { color: #b8322c; }
+.mo-ecard.wi-news { background: linear-gradient(#e4ecf6, #b9cbe2); }
+.mo-ecard.wi-news .mo-ecard-i { color: #24426b; }
+.wi-mtiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); gap: 8px; margin: 8px 0; }
+.wi-mtile { display: flex; flex-direction: column; gap: 2px; padding: 7px 10px; border-radius: 10px; background: var(--surface2); border: 1px solid var(--line); }
+.wi-mtile small { color: var(--muted); font-size: .7rem; text-transform: uppercase; letter-spacing: .06em; }
+.wi-mtile b { font-size: 1.02rem; }
+.wi-mtile span { font-size: .74rem; color: var(--muted); line-height: 1.3; }
+.wi-scroll { max-height: 56vh; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; padding-right: 2px; }
+.wi-stocks { display: flex; flex-direction: column; }
+.wi-srow { display: grid; grid-template-columns: minmax(130px, 1.3fr) 96px 92px minmax(40px, .8fr) auto; gap: 4px 10px; align-items: center; padding: 6px 2px; border-top: 1px solid var(--line); }
+.wi-sname { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; font-weight: 600; font-size: .9rem; }
+.wi-sname small { flex-basis: 100%; color: var(--muted); font-weight: 400; font-size: .72rem; padding-left: 18px; }
+.wi-spark { display: block; }
+.wi-sprice { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.15; }
+.wi-sprice small { font-size: .74rem; font-weight: 650; }
+.wi-sholders { display: flex; flex-wrap: wrap; gap: 2px 7px; font-size: .74rem; color: var(--muted); }
+.wi-holder { display: inline-flex; align-items: center; gap: 3px; }
+.wi-sbtns { display: flex; align-items: center; gap: 3px; }
+.wi-sbtns .btn { min-width: 34px; padding-left: 6px; padding-right: 6px; }
+.wi-own { min-width: 26px; text-align: center; font-weight: 700; }
+.wi-mnote { line-height: 1.4; }
+ul.wi-news { margin: 4px 0 0; padding-left: 18px; font-size: .82rem; display: flex; flex-direction: column; gap: 3px; }
+.wi-bankgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.wi-bankgrid > div { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.wi-bal { display: flex; flex-direction: column; gap: 3px; font-size: .9rem; }
+.wi-bline.sum { border-top: 1px solid var(--line); padding-top: 4px; font-weight: 700; }
+.wi-bline.neg b { color: #d9534f; }
+.wi-loan, .wi-energy, .wi-prev { display: flex; flex-direction: column; gap: 5px; }
+.wi-prev { font-size: .86rem; }
+.wi-taxinfo { color: #e57373; }
+.wi-tshares { display: flex; flex-direction: column; gap: 3px; }
+.wi-tshares input { width: 64px; }
+.wi-deed .mo-deed-h small { opacity: .95; }
+@media (max-width: 760px) {
+  .wi-bankgrid { grid-template-columns: 1fr; }
+  .wi-srow { grid-template-columns: minmax(0, 1fr) 96px 80px; }
+  .wi-sholders { grid-column: 1; }
+  .wi-sbtns { grid-column: 2 / -1; justify-content: flex-end; }
+  .wi-scroll { max-height: 62vh; }
+}
