@@ -107,7 +107,7 @@ export const GAMES = [
     emoji: "🎩",
     desc: "Straßen kaufen, Häuser und Hotels bauen, Miete kassieren – von der Badstraße bis zur Schlossallee.",
     more: "Das klassische deutsche Brett mit den offiziellen Regeln: Versteigerungen, Handel, Hypotheken, gleichmäßiges Bauen mit begrenzten Häusern, Gefängnis und Bankrott. Ereignis- und Gemeinschaftskarten mit eigenen Texten. Bots, die bieten und handeln, mehrere Menschen an einem Gerät und ein Regel-Editor mit Hausregel-Vorlagen (Frei-Parken-Topf, Kurzspiel, Zeitlimit).",
-    load: () => import("./mono.js?v=2"),
+    load: () => import("./mono.js?v=3"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";

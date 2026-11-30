@@ -5,7 +5,7 @@
 // Spielstand (über ctx.save):
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke), last (Einstellungen) }
 // =====================================================================
-import * as E from "./mono-engine.js?v=2";
+import * as E from "./mono-engine.js?v=3";
 import * as D from "./mono-draw.js?v=1";
 import { createAudio } from "./insel-audio.js?v=5";
 import { ruleKit, splitNote, botTag, tidyBot } from "./rules-edit.js?v=1";
@@ -633,6 +633,7 @@ export function mount(root, ctx) {
           case "offer": audio.play("offer"); break;
           case "trade": setTimeout(() => { audio.play("island"); bump(plEl(e.from)); bump(plEl(e.to)); }, d); toast(G.players[e.from].name + " und " + G.players[e.to].name + " handeln."); break;
           case "decline": toast(G.players[e.to].name + " lehnt das Angebot ab."); audio.play("error"); break;
+          case "forgive": setTimeout(() => { toast(G.players[e.from].name + " erlässt " + G.players[e.to].name + " " + fmt(e.amount) + " Schulden."); audio.play("cash"); bump(plEl(e.to)); }, d); break;
           case "tradeFail": toast("Der Handel klappt nicht mehr: " + e.err); break;
           case "bankrupt": setTimeout(() => { audio.play("broke"); bump(plEl(e.p)); toast(G.players[e.p].name + " ist pleite!", true); }, d); d += on ? 500 : 0; break;
           case "turn": setTimeout(() => { if (!G.players[e.p].bot) audio.play("turn"); }, d); break;
@@ -799,6 +800,7 @@ export function mount(root, ctx) {
           put(box, h("div", { class: "is-hand-h" }, "💸 Du schuldest " + fmt(d.amount) + (d.to != null ? " an " + G.players[d.to].name : " der Bank")),
             h("div", { class: "is-muted is-small" }, "Bargeld " + fmt(P.money) + ". Verkaufe Häuser oder nimm Hypotheken auf – sobald genug da ist, wird automatisch bezahlt. Höchstens beschaffbar: " + fmt(liq) + "."),
             liq < d.amount ? h("div", { class: "is-warn" }, "Selbst mit allem reicht es nicht. Vielleicht hilft noch ein Handel – sonst bleibt nur der Bankrott.") : null,
+            d.to != null ? btn("🤝 Mit " + G.players[d.to].name + " über die Schulden verhandeln", () => openUser("trade"), "btn") : null,
             manageBtns(),
             btn("Bankrott erklären", () => { if (confirm("Wirklich aufgeben? Dein Besitz geht an " + (d.to != null ? G.players[d.to].name : "die Bank") + ".")) humanAct({ type: "bankrupt" }); }, "btn ghost mo-danger"));
           break;
@@ -917,11 +919,12 @@ export function mount(root, ctx) {
     }
     function tradeModal(box) {
       const me = mgr(), others = E.active(G).filter(q => q !== me);
-      let to = others.includes(tradeModal.last) ? tradeModal.last : others[0];
-      const give = { fields: new Set(), money: 0, cards: 0 }, get = { fields: new Set(), money: 0, cards: 0 };
+      const debt = G.phase === "debt" && G.debts[0] && G.debts[0].p === me && G.debts[0].to != null ? G.debts[0] : null;
+      let to = debt ? debt.to : others.includes(tradeModal.last) ? tradeModal.last : others[0];
+      const give = { fields: new Set(), money: 0, cards: 0 }, get = { fields: new Set(), money: 0, cards: 0, debt: 0 };
       const verdict = h("div", { class: "mo-verdict" });
       const body = h("div");
-      const offer = () => ({ from: me, to, give: { fields: [...give.fields], money: give.money, cards: G.players[me].cards.slice(0, give.cards) }, get: { fields: [...get.fields], money: get.money, cards: G.players[to].cards.slice(0, get.cards) } });
+      const offer = () => ({ from: me, to, give: { fields: [...give.fields], money: give.money, cards: G.players[me].cards.slice(0, give.cards) }, get: { fields: [...get.fields], money: get.money, cards: G.players[to].cards.slice(0, get.cards), debt: debt && to === debt.to ? get.debt : 0 } });
       const updVerdict = () => {
         const o = offer(), err = E.tradeError(G, o);
         verdict.textContent = "";
@@ -940,7 +943,10 @@ export function mount(root, ctx) {
               h("span", { class: "mo-chip", style: { background: fieldColor(i) } }), h("span", null, F[i].name + (G.mortgaged[i] ? " (H)" : "")));
           })) : h("div", { class: "is-muted is-small" }, "kein Besitz"),
           h("label", { class: "is-inline mo-tmoney" }, "Geld ", h("input", { class: "is-input is-num", type: "number", min: "0", max: String(P.money), step: "10", value: "0", oninput: e => { st.money = Math.max(0, Math.min(P.money, Math.round(+e.target.value || 0))); updVerdict(); } }), h("small", null, " von " + fmt(P.money))),
-          P.cards.length ? h("label", { class: "is-inline" }, h("input", { type: "checkbox", onchange: e => { st.cards = e.target.checked ? 1 : 0; updVerdict(); } }), " 🎟️ Freikarte") : null);
+          P.cards.length ? h("label", { class: "is-inline" }, h("input", { type: "checkbox", onchange: e => { st.cards = e.target.checked ? 1 : 0; updVerdict(); } }), " 🎟️ Freikarte") : null,
+          debt && p === debt.to ? h("label", { class: "is-inline mo-tmoney mo-tdebt" }, "💸 Schulden erlassen ",
+            h("input", { class: "is-input is-num", type: "number", min: "0", max: String(debt.amount), step: "10", value: String(st.debt || 0), oninput: e => { st.debt = Math.max(0, Math.min(debt.amount, Math.round(+e.target.value || 0))); updVerdict(); } }),
+            h("small", null, " von " + fmt(debt.amount))) : null);
       };
       const okBtn = btn("Anbieten", () => {
         const o = offer();
@@ -950,13 +956,15 @@ export function mount(root, ctx) {
       }, "btn");
       const draw = () => {
         body.textContent = "";
-        give.fields.clear(); get.fields.clear(); give.money = get.money = 0; give.cards = get.cards = 0;
+        give.fields.clear(); get.fields.clear(); give.money = get.money = 0; give.cards = get.cards = 0; get.debt = 0;
         put(body, h("div", { class: "is-row is-wrap mo-tto" }, h("span", { class: "is-muted" }, "Mit: "), others.map(q => h("button", { class: "is-tbtn" + (q === to ? " on" : ""), type: "button", onclick: () => { to = q; draw(); } },
           h("span", { class: "is-dot", style: { background: G.players[q].color } }), " " + G.players[q].name))),
           h("div", { class: "is-tcols" }, side(me, give, "Du gibst"), side(to, get, G.players[to].name + " gibt")));
         updVerdict();
       };
-      mHead(box, "🤝 Handeln", "Straßen, Geld und Freikarten tauschen. Übernommene Hypotheken kosten sofort " + E.rulesOf(G, me).interest + " % Zinsen.");
+      mHead(box, "🤝 Handeln", debt
+        ? "Du schuldest " + G.players[debt.to].name + " " + fmt(debt.amount) + ". Biete Straßen, Freikarten oder Geld an – dafür kann " + G.players[debt.to].name + " dir Schulden erlassen."
+        : "Straßen, Geld und Freikarten tauschen. Übernommene Hypotheken kosten sofort " + E.rulesOf(G, me).interest + " % Zinsen.");
       put(box, body, verdict, h("div", { class: "is-row is-end" }, closeBtn(), okBtn));
       draw();
     }
@@ -964,7 +972,8 @@ export function mount(root, ctx) {
       const o = G.offer, A = G.players[o.from], Bp = G.players[o.to];
       const list = s => h("div", { class: "mo-olist" }, s.fields.map(i => h("div", { class: "mo-oline" }, h("span", { class: "mo-chip", style: { background: fieldColor(i) } }), F[i].name + (G.mortgaged[i] ? " (Hypothek)" : ""))),
         s.money ? h("div", { class: "mo-oline" }, "💶 " + fmt(s.money)) : null, s.cards.length ? h("div", { class: "mo-oline" }, "🎟️ Freikarte") : null,
-        !s.fields.length && !s.money && !s.cards.length ? h("div", { class: "is-muted" }, "nichts") : null);
+        s.debt ? h("div", { class: "mo-oline mo-odebt" }, "💸 " + fmt(s.debt) + " Schulden erlassen") : null,
+        !s.fields.length && !s.money && !s.cards.length && !s.debt ? h("div", { class: "is-muted" }, "nichts") : null);
       const du = /^du$/i.test(Bp.name.trim());
       mHead(box, "🤝 " + A.name + " schlägt " + (du ? "dir" : Bp.name) + " einen Handel vor");
       put(box, h("div", { class: "is-offerbox" },

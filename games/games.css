@@ -967,3 +967,4 @@ select.is-input { padding-right: 6px; }
   .is-modal:has(> .rk-wide) { position: fixed; z-index: 1001; }
   .rk-modal-body { max-height: 68vh; }
 }
+.mo-tdebt { color: var(--accent); font-weight: 600; } .mo-odebt { color: var(--accent); font-weight: 600; }

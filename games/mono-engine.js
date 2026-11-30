@@ -431,7 +431,12 @@ export function tradeError(G, o) {
   const A = G.players[o.from], B = G.players[o.to];
   if (o.from === o.to || !B || B.bankrupt) return "Mit wem willst du handeln?";
   const g = o.give, w = o.get;
-  if (!g.fields.length && !w.fields.length && !g.money && !w.money && !g.cards.length && !w.cards.length) return "Das Angebot ist leer.";
+  if (!g.fields.length && !w.fields.length && !g.money && !w.money && !g.cards.length && !w.cards.length && !w.debt) return "Das Angebot ist leer.";
+  if (w.debt) {   // Schuldenerlass: nur der Gläubiger der offenen Schuld kann erlassen
+    const d = debtBetween(G, o.from, o.to);
+    if (!d) return "Schulden erlassen kann nur, wem du gerade Geld schuldest.";
+    if (w.debt > d.amount) return "Mehr als " + fmt(d.amount) + " Schulden gibt es nicht.";
+  }
   if (g.money < 0 || w.money < 0) return "Ungültiger Betrag.";
   for (const [side, pl, idx] of [[g, A, o.from], [w, B, o.to]]) {
     for (const i of side.fields) {
@@ -449,8 +454,19 @@ export function tradeError(G, o) {
   if (w.money > B.money) return B.name + " hat nicht so viel Geld.";
   return null;
 }
+/** Offene Schuld von p an q (nur die, die gerade fällig ist) */
+export function debtBetween(G, p, q) {
+  const d = G.debts[0];
+  return d && d.p === p && d.to === q && d.to != null ? d : null;
+}
 function doTrade(G, o) {
   const A = G.players[o.from], B = G.players[o.to];
+  if (o.get.debt) {
+    const d = debtBetween(G, o.from, o.to);
+    d.amount -= o.get.debt;
+    fx(G, { k: "forgive", from: o.to, to: o.from, amount: o.get.debt });
+    if (d.amount <= 0) G.debts.shift();
+  }
   A.money += o.get.money - o.give.money; B.money += o.give.money - o.get.money;
   for (const i of o.give.fields) { if (G.mortgaged[i]) B.money -= interestOf(G, i, o.to); G.owner[i] = o.to; }
   for (const i of o.get.fields) { if (G.mortgaged[i]) A.money -= interestOf(G, i, o.from); G.owner[i] = o.from; }
@@ -460,8 +476,9 @@ function doTrade(G, o) {
   log(G, o.from, pname(G, o.from) + " und " + pname(G, o.to) + " handeln: " + tradeText(G, o) + ".");
 }
 export function tradeText(G, o) {
-  const side = s => [...s.fields.map(fieldName), s.money ? fmt(s.money) : null, ...s.cards.map(() => "Freikarte")].filter(Boolean).join(", ") || "nichts";
-  return pname(G, o.from) + " gibt " + side(o.give) + ", " + pname(G, o.to) + " gibt " + side(o.get);
+  const side = s => [...s.fields.map(fieldName), s.money ? fmt(s.money) : null, ...s.cards.map(() => "Freikarte")].filter(Boolean).join(", ");
+  const part = (n, s) => { const t = side(s); return t && s.debt ? n + " gibt " + t + " und erlässt " + fmt(s.debt) + " Schulden" : s.debt ? n + " erlässt " + fmt(s.debt) + " Schulden" : n + " gibt " + (t || "nichts"); };
+  return part(pname(G, o.from), o.give) + ", " + part(pname(G, o.to), o.get);
 }
 
 // ---------------------------------------------------------------------
@@ -648,7 +665,7 @@ const ACTIONS = {
       const err = tradeError(G, o);
       if (err) { fx(G, { k: "tradeFail", from: o.from, to: o.to, err }); return null; }
       doTrade(G, o);
-      if (G.phase === "debt") afterManage(G);
+      if (G.phase === "debt") resume(G);
     } else {
       fx(G, { k: "decline", from: o.from, to: o.to });
       log(G, o.to, pname(G, o.to) + " lehnt das Angebot von " + pname(G, o.from) + " ab.");
@@ -666,7 +683,7 @@ const ACTIONS = {
     nextTurn(G);
   }
 };
-const normSide = s => ({ fields: [...new Set((s && s.fields) || [])].map(Number), money: Math.max(0, Math.round(+(s && s.money) || 0)), cards: ((s && s.cards) || []).slice() });
+const normSide = s => ({ fields: [...new Set((s && s.fields) || [])].map(Number), money: Math.max(0, Math.round(+(s && s.money) || 0)), cards: ((s && s.cards) || []).slice(), debt: Math.max(0, Math.round(+(s && s.debt) || 0)) });
 /** nach Verkaufen/Hypothek: reicht das Geld für die Schuld? */
 function afterManage(G) {
   if (G.phase !== "debt") return;
@@ -725,6 +742,11 @@ export function tradeScore(G, p, o) {
   const after = portfolio(G, p, own) - threat(G, p, own);
   const sign = p === o.from ? 1 : -1;
   let money = sign * (o.get.money - o.give.money);
+  if (o.get.debt) {
+    const d = debtBetween(G, o.from, o.to);
+    const collectible = d ? Math.min(o.get.debt, Math.max(0, liquidity(G, o.from))) : o.get.debt;
+    money += sign > 0 ? o.get.debt : -collectible;
+  }
   const cards = sign * (o.get.cards.length - o.give.cards.length) * 30;
   // Zinsen für Hypotheken, die p übernimmt
   const takes = p === o.from ? o.get.fields : o.give.fields;
@@ -734,6 +756,33 @@ export function tradeScore(G, p, o) {
   money *= cash < 300 ? 1.4 : cash < 800 ? 1.1 : cash < 1500 ? 0.9 : cash < 3000 ? 0.7 : 0.55;
   if (money < 0 && cash + money < 150) money *= 1.6;
   return after - before + money + cards;
+}
+/** Bot in Schulden: Besitz gegen Schuldenerlass anbieten (einmal je Schuld) */
+function debtDeal(G, p, d) {
+  if (d.to == null || G.players[d.to].bankrupt) return null;
+  const key = G.turn + ":" + d.to + ":" + d.why;
+  if (G.debtTried === key) return null;
+  const P = G.players[p];
+  // nur, wenn sonst Häuser verkauft oder vollständige Farben belastet werden müssten
+  const loose = owns(G, p).filter(i => !G.mortgaged[i] && !(FIELDS[i].group && hasMonopoly(G, p, FIELDS[i].group))).reduce((s, i) => s + mortgageValue(i), 0);
+  if (P.money + loose >= d.amount) return null;
+  G.debtTried = key;
+  const q = d.to, mine = owns(G, p).filter(i => !(FIELDS[i].group && groupHasBuildings(G, FIELDS[i].group)));
+  let best = null;
+  for (const i of mine) {
+    for (const f of [1, 0.8, 0.6, 0.4]) {
+      const amt = Math.min(d.amount, Math.round(FIELDS[i].price * f * (G.mortgaged[i] ? 0.55 : 1.15) / 10) * 10);
+      if (amt <= 0) continue;
+      const o = { from: p, to: q, give: { fields: [i], money: 0, cards: [] }, get: { fields: [], money: 0, cards: [], debt: amt } };
+      if (tradeError(G, o)) continue;
+      const mineS = tradeScore(G, p, o), theirs = tradeScore(G, q, o);
+      if (mineS < -40) continue;
+      if (theirs < (G.players[q].bot ? 12 : 25)) continue;
+      if (!best || mineS > best.s) best = { o, s: mineS };
+      break;
+    }
+  }
+  return best ? { type: "propose", to: q, give: best.o.give, get: best.o.get } : null;
 }
 export function botAccepts(G, p, o) {
   const P = G.players[p];
@@ -873,6 +922,8 @@ export function botAction(G) {
     }
     case "debt": {
       const d = G.debts[0];
+      const deal = debtDeal(G, p, d);
+      if (deal) return deal;
       if (liquidity(G, p) < d.amount) return { type: "bankrupt" };
       return raiseStep(G, p) || { type: "bankrupt" };
     }
