@@ -2,6 +2,7 @@
 // Zug um Zug Europa – Regeln, Wertung und Bots (ohne Oberfläche). Spielstand ist reines JSON.
 // =====================================================================
 import { rulesFor, setBotRules, reviveBot, changeRules as changeRulesBase } from "./rules-split.js?v=1";
+import * as ST from "./zug-stats.js?v=1";
 import { getMap, nodesOf, placeName, CARD_COLORS, COLOR_NAME, PAX_COLORS, PAX_NAME } from "./zug-maps.js?v=3";
 export { MAPS, MAP_LIST, getMap, ticketName, placeName, nodesOf, PAX_COLORS, PAX_NAME, PAX_HEX } from "./zug-maps.js?v=3";
 const md = G => getMap(G.map);
@@ -423,7 +424,9 @@ export function act(G, a) {
   G.fx = [];
   const fn = ACTIONS[a.type];
   if (!fn) return "Unbekannte Aktion";
+  const before = ST.pre(G);
   const err = fn(G, a) || null;
+  if (!err) try { ST.tally(G, a, before, STATS_H); } catch (e) { console.warn("Statistik", e); }
   if (!err && a.type !== "pass") G.passes = 0;
   return err;
 }
@@ -819,3 +822,6 @@ export function botAction(G) {
   return { type: "pass" };
 }
 export const __twoPaths = twoPaths;
+/** Helfer für die Statistik */
+const STATS_H = { route: (G, id) => { const r = md(G).routeById[id]; return { len: r.len, color: r.color, label: cityName(G, r.a) + " – " + cityName(G, r.b) }; } };
+export const statsRender = ST.render;

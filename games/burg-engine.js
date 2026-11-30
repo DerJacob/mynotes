@@ -11,6 +11,7 @@
 //   place → gold → magic → magic2 → robber → fig (meeple) → fly → ferry → fmove → score → msg → crop → croppick
 // =====================================================================
 import { rulesFor, setBotRules, reviveBot, changeRules as changeRulesBase } from "./rules-split.js?v=1";
+import * as ST from "./burg-stats.js?v=1";
 
 const ALL8 = [0, 1, 2, 3, 4, 5, 6, 7];
 // Wiesen-Vorlagen (Halbkanten) der häufigsten Formen
@@ -1182,8 +1183,12 @@ export function act(G, a) {
   G.fx = [];
   const fn = ACTIONS[a.type];
   if (!fn) return "Unbekannte Aktion";
-  return fn(G, a) || null;
+  const before = ST.pre(G);
+  const err = fn(G, a) || null;
+  if (!err) try { ST.tally(G, a, before); } catch (e) { console.warn("Statistik", e); }
+  return err;
 }
+export const statsRender = ST.render;
 const need = (G, ph) => G.phase !== ph ? "Das geht gerade nicht." : null;
 const ACTIONS = {
   place(G, { t, x, y, r }) {

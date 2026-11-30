@@ -5,8 +5,10 @@
 // Spielstand (verschlüsselt im Drive über ctx.save):
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke inkl. Stapel), last (Einstellungen) }
 // =====================================================================
-import * as E from "./burg-engine.js?v=3";
-import { drawBoard, tileImage, pumpTiles, toScreen, toWorld, fitCam, meeple as drawMeeple, magicFigure } from "./burg-draw.js?v=5";
+import * as E from "./burg-engine.js?v=4";
+import * as U from "./stats-ui.js?v=1";
+import { snapshot, pushHistory } from "./stats.js?v=1";
+import { drawBoard, tileImage, pumpTiles, toScreen, toWorld, fitCam, meeple as drawMeeple, magicFigure } from "./burg-draw.js?v=6";
 import { createAudio } from "./insel-audio.js?v=3";
 import { ruleKit, splitNote, botTag, tidyBot } from "./rules-edit.js?v=1";
 
@@ -32,7 +34,7 @@ function defaultCfg() {
 function normRec(r) {
   r = r || {};
   const out = {
-    played: r.played || 0, wins: r.wins || 0, saved: r.saved || null,
+    played: r.played || 0, wins: r.wins || 0, saved: r.saved || null, history: Array.isArray(r.history) ? r.history : [],
     rulesets: Array.isArray(r.rulesets) ? r.rulesets : [],
     last: r.last && Array.isArray(r.last.seats) && r.last.seats.length >= 2 ? r.last : defaultCfg()
   };
@@ -51,7 +53,12 @@ export function mount(root, ctx) {
   const wrap = h("div", { class: "is bw" });
   root.appendChild(wrap);
 
-  const persist = () => ctx.save({ played: rec.played, wins: rec.wins, saved: rec.saved, rulesets: rec.rulesets, last: rec.last });
+  const persist = () => ctx.save({ played: rec.played, wins: rec.wins, saved: rec.saved, rulesets: rec.rulesets, last: rec.last, history: rec.history });
+  // ---------- Statistik ----------
+  const STATS_D = { KIND_ICON, FIG_NAME: E.FIG_NAME };
+  const statsView = G0 => snapshot(G0, { winners: G0.phase === "over" ? G0.winners || [] : [], score: G0.players.map(P => P.score) });
+  const statsTitle = v => "📊 Statistik" + (v.winners && v.winners.length ? " – " + v.winners.map(i => v.players[i].name).join(" & ") + (v.winners.length > 1 ? " gewinnen" : " gewinnt") : " – laufendes Spiel");
+  const showStats = (v, host, onClose) => U.openOverlay(h, host, statsTitle(v), body => body.appendChild(E.statsRender(h, U, v, STATS_D)), onClose);
   function show(fn) {
     for (const c of cleanups.splice(0)) { try { c(); } catch (_) {} }
     wrap.textContent = "";
@@ -213,6 +220,7 @@ export function mount(root, ctx) {
         btn("Spiel starten", () => startGame(), "btn is-start")),
       card("Plättchen im Stapel", stripBox)));
     el.appendChild(howBox);
+    { const hc = U.historyCard(h, rec.history, e => showStats(e, wrap)); if (hc) el.appendChild(hc); }
     wrap.appendChild(el);
   }
 
@@ -467,10 +475,16 @@ export function mount(root, ctx) {
     const top = h("div", { class: "is-gtop" },
       btn("← Übersicht", () => show(lobby), "btn ghost sm"),
       h("div", { class: "is-gname" }, "Burgen & Wege"),
-      h("div", { class: "is-row is-wrap" }, soundBtn, btn("⚙︎", () => openUser("settings"), "btn ghost sm", { title: "Ton, Animationen, Bot-Tempo" }), fullBtn, btn("Regeln", () => openUser("rules"), "btn ghost sm")));
+      h("div", { class: "is-row is-wrap" }, btn(["📊", h("span", { class: "st-lbl" }, " Statistik")], () => openStats(), "btn ghost sm", { title: "Statistik" }), soundBtn, btn("⚙︎", () => openUser("settings"), "btn ghost sm", { title: "Ton, Animationen, Bot-Tempo" }), fullBtn, btn("Regeln", () => openUser("rules"), "btn ghost sm")));
     const flyEl = h("div", { class: "is-fly" });
     const gameEl = h("div", { class: "is-game" }, top, h("div", { class: "is-gmain" }, boardEl, side), flyEl);
     wrap.appendChild(gameEl);
+    let statsOpen = false;
+    function openStats() {
+      if (statsOpen) return;
+      statsOpen = true;
+      showStats(statsView(G), gameEl, () => { statsOpen = false; scheduleBots(); });
+    }
     gameEl.addEventListener("pointerdown", () => audio.unlock(), { once: true });
 
     const cur = () => G.players[G.cur];
@@ -731,7 +745,7 @@ export function mount(root, ctx) {
       if (G.phase === "over" && !countedOver) {
         countedOver = true; rec.played++;
         if (G.winners.some(i => !G.players[i].bot)) rec.wins++;
-        rec.saved = null;
+        rec.saved = null; rec.history = pushHistory(rec.history, statsView(G));
       } else if (G.phase !== "over") rec.saved = G;
       persist();
       if (sel >= cur().hand.length) sel = 0;
@@ -754,7 +768,7 @@ export function mount(root, ctx) {
       botTimer = setTimeout(() => {
         botTimer = null;
         if (destroyed || !canvas.isConnected) return;
-        if (ctx.blocked()) { botTimer = setTimeout(() => { botTimer = null; scheduleBots(); }, 400); return; }
+        if (ctx.blocked() || statsOpen) { botTimer = setTimeout(() => { botTimer = null; scheduleBots(); }, 400); return; }
         const a = E.botAction(G);
         const err = a ? E.act(G, a) : "keine Aktion";
         if (err) { console.warn("Bot-Fehler", a, err); toast("Bot hängt: " + err); return; }
@@ -1162,6 +1176,7 @@ export function mount(root, ctx) {
         G.discarded ? h("div", { class: "is-muted is-small" }, G.discarded + " Plättchen passten nirgends und kamen aus dem Spiel.") : null,
         h("div", { class: "is-row is-end is-wrap" },
           btn("Brett ansehen", () => { modalKey = "closed-over"; modalEl.hidden = true; modalEl.textContent = ""; camTarget = fitCam(G, boardEl.clientWidth, boardEl.clientHeight); }),
+          btn("📊 Statistik", () => openStats()),
           btn("Zur Übersicht", () => show(lobby)),
           btn("Revanche", () => startGame(), "btn")));
     }

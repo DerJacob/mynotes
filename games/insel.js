@@ -5,8 +5,10 @@
 // Spielstand (verschlüsselt im Drive über ctx.save):
 //   { played, wins, saved (laufendes Spiel), maps (eigene Karten), rulesets (eigene Regelwerke), last (letzte Einstellungen) }
 // =====================================================================
-import * as E from "./insel-engine.js?v=5";
-import { drawBoard, boundsOf, fitView, hexAtPoint, nearestVert, nearestEdge, TERRAIN_COLOR, RES_COLOR } from "./insel-draw.js?v=5";
+import * as E from "./insel-engine.js?v=6";
+import * as U from "./stats-ui.js?v=1";
+import { snapshot, pushHistory } from "./stats.js?v=1";
+import { drawBoard, boundsOf, fitView, hexAtPoint, nearestVert, nearestEdge, TERRAIN_COLOR, RES_COLOR } from "./insel-draw.js?v=6";
 import { createAudio } from "./insel-audio.js?v=2";
 import { ruleKit, splitNote, botTag, tidyBot } from "./rules-edit.js?v=1";
 
@@ -34,7 +36,7 @@ function defaultCfg() {
 function normRec(r) {
   r = r || {};
   const out = {
-    played: r.played || 0, wins: r.wins || 0, saved: r.saved || null,
+    played: r.played || 0, wins: r.wins || 0, saved: r.saved || null, history: Array.isArray(r.history) ? r.history : [],
     maps: Array.isArray(r.maps) ? r.maps : [], rulesets: Array.isArray(r.rulesets) ? r.rulesets : [],
     last: r.last && Array.isArray(r.last.seats) && r.last.seats.length >= 2 ? r.last : defaultCfg()
   };
@@ -55,8 +57,13 @@ export function mount(root, ctx) {
   root.appendChild(wrap);
 
   const persist = () => {
-    ctx.save({ played: rec.played, wins: rec.wins, saved: rec.saved, maps: rec.maps, rulesets: rec.rulesets, last: rec.last });
+    ctx.save({ played: rec.played, wins: rec.wins, saved: rec.saved, maps: rec.maps, rulesets: rec.rulesets, last: rec.last, history: rec.history });
   };
+  // ---------- Statistik ----------
+  const STATS_D = { RES_NAME: E.RES_NAME, RES_ICON: E.RES_ICON, RES_COLOR, DEV_NAME: E.DEV_NAME };
+  const statsView = G0 => snapshot(G0, { winners: G0.phase === "over" && G0.winner != null ? [G0.winner] : [], vp: G0.players.map((_, p) => E.vp(G0, p, G0.phase === "over")) });
+  const statsTitle = v => "📊 Statistik" + (v.winners && v.winners.length ? " – " + v.winners.map(i => v.players[i].name).join(" & ") + (v.winners.length > 1 ? " gewinnen" : " gewinnt") : " – laufendes Spiel");
+  const showStats = (v, host, onClose) => U.openOverlay(h, host, statsTitle(v), body => body.appendChild(E.statsRender(h, U, v, STATS_D)), onClose);
   function show(fn) {
     for (const c of cleanups.splice(0)) { try { c(); } catch (_) {} }
     wrap.textContent = "";
@@ -266,6 +273,7 @@ export function mount(root, ctx) {
 
     el.appendChild(h("div", { class: "is-cols" }, leftCard, mapCard));
     el.appendChild(howTo());
+    { const hc = U.historyCard(h, rec.history, e => showStats(e, wrap)); if (hc) el.appendChild(hc); }
     wrap.appendChild(el);
   }
 
@@ -614,6 +622,7 @@ export function mount(root, ctx) {
       btn("← Übersicht", () => show(lobby), "btn ghost sm"),
       h("div", { class: "is-gname" }, G.map.name || "Insel"),
       h("div", { class: "is-row is-wrap" },
+        btn(["📊", h("span", { class: "st-lbl" }, " Statistik")], () => openStats(), "btn ghost sm", { title: "Statistik" }),
         soundBtn,
         btn("⚙︎", () => openUser("settings"), "btn ghost sm", { title: "Ton, Animationen, Bot-Tempo" }),
         fullBtn,
@@ -621,6 +630,12 @@ export function mount(root, ctx) {
         btn("Regeln", () => openUser("rules"), "btn ghost sm")));
     const gameEl = h("div", { class: "is-game" }, top, h("div", { class: "is-gmain" }, boardEl, side), flyEl);
     wrap.appendChild(gameEl);
+    let statsOpen = false;
+    function openStats() {
+      if (statsOpen) return;
+      statsOpen = true;
+      showStats(statsView(G), gameEl, () => { statsOpen = false; scheduleBots(); });
+    }
     gameEl.addEventListener("pointerdown", () => audio.unlock(), { once: true });
 
     // ---------- Vollbild ----------
@@ -761,7 +776,7 @@ export function mount(root, ctx) {
         countedOver = true;
         rec.played++;
         if (!G.players[G.winner].bot) rec.wins++;
-        rec.saved = null;
+        rec.saved = null; rec.history = pushHistory(rec.history, statsView(G));
       } else if (G.phase !== "over") rec.saved = G;
       if (G.phase !== "robber") robberPick = null;
       persist();
@@ -903,7 +918,7 @@ export function mount(root, ctx) {
       botTimer = setTimeout(() => {
         botTimer = null;
         if (destroyed || !canvas.isConnected) return;
-        if (ctx.blocked()) { botTimer = setTimeout(() => { botTimer = null; scheduleBots(); }, 400); return; }
+        if (ctx.blocked() || statsOpen) { botTimer = setTimeout(() => { botTimer = null; scheduleBots(); }, 400); return; }
         const pi = E.actors(G).find(i => G.players[i].bot);
         if (pi == null) return;
         const a = E.botAction(G, pi);
@@ -1341,6 +1356,7 @@ export function mount(root, ctx) {
         h("div", { class: "is-bars" }, [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(n => h("div", { class: "is-bar" }, h("i", { style: { height: Math.round(60 * G.stats.rolls[n] / maxR) + "px" } }), h("small", null, String(n)), h("span", null, String(G.stats.rolls[n]))))),
         h("div", { class: "is-row is-end is-wrap" },
           btn("Brett ansehen", () => { modalKey = "closed-over"; modalEl.hidden = true; modalEl.textContent = ""; }),
+          btn("📊 Statistik", () => openStats()),
           btn("Zur Übersicht", () => show(lobby)),
           btn("Revanche", () => { if (!rec.last.map.startsWith("custom:")) newPreview(); startGame(); }),
           btn("Weiterspielen", () => { doAct({ type: "continue" }); }, "btn")));

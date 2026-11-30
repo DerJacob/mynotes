@@ -5,6 +5,7 @@
 // oder Bankrott) · post (nach dem Wurf: verwalten, Zug beenden) · offer (Handelsangebot beantworten) · over
 // =====================================================================
 import { rulesFor, setBotRules, reviveBot, changeRules as changeRulesBase } from "./rules-split.js?v=1";
+import * as ST from "./mono-stats.js?v=1";
 import { FIELDS, GROUPS, GROUP_ORDER, GROUP_FIELDS, RAILS, UTILS, RAIL_RENT, CHANCE, CHEST, CARD_BY_ID, JAIL, GO, BUYABLE, PLAYER_COLORS, TOKENS } from "./mono-data.js?v=1";
 export { FIELDS, GROUPS, GROUP_ORDER, GROUP_FIELDS, RAILS, UTILS, CARD_BY_ID, JAIL, BUYABLE, PLAYER_COLORS, TOKENS };
 export { TOKEN_NAME, CHANCE, CHEST } from "./mono-data.js?v=1";
@@ -472,7 +473,7 @@ function doTrade(G, o) {
   for (const i of o.get.fields) { if (G.mortgaged[i]) A.money -= interestOf(G, i, o.from); G.owner[i] = o.from; }
   for (const c of o.give.cards) { A.cards.splice(A.cards.indexOf(c), 1); B.cards.push(c); }
   for (const c of o.get.cards) { B.cards.splice(B.cards.indexOf(c), 1); A.cards.push(c); }
-  fx(G, { k: "trade", from: o.from, to: o.to });
+  fx(G, { k: "trade", from: o.from, to: o.to, money: o.give.money - o.get.money, gave: o.give.fields.length, got: o.get.fields.length });
   log(G, o.from, pname(G, o.from) + " und " + pname(G, o.to) + " handeln: " + tradeText(G, o) + ".");
 }
 export function tradeText(G, o) {
@@ -695,9 +696,14 @@ export function act(G, a) {
   const f = ACTIONS[a && a.type];
   if (!f) return "Unbekannte Aktion.";
   G.fx = [];
+  const before = ST.pre(G, STATS_H);
   const err = f(G, a);
+  if (!err) try { ST.tally(G, a, before, STATS_H); } catch (e) { console.warn("Statistik", e); }
   return err || null;
 }
+/** Helfer für die Statistik */
+const STATS_H = { wealth: (G, p) => wealth(G, p), housePrice: i => housePrice(i), mortgageValue: i => mortgageValue(i), unmortgageCost: (G, i, p) => unmortgageCost(G, i, p) };
+export const statsRender = ST.render;
 /** Kann der Spieler am Zug gerade verwalten (bauen, Hypotheken)? */
 export const managerOf = manager;
 

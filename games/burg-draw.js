@@ -1,8 +1,8 @@
 // =====================================================================
 // Burgen & Wege – Zeichnen: Figuren und das Brett mit Kamera (die Plättchen selbst: burg-art.js).
 // =====================================================================
-import { TILES, rot, featPos, DX8, DY8 } from "./burg-engine.js?v=3";
-import { tileImage, drawTileArt, pumpTiles, shade, disc, star, flier, LAKE_R, rng } from "./burg-art.js?v=3";
+import { TILES, rot, featPos, DX8, DY8 } from "./burg-engine.js?v=4";
+import { tileImage, drawTileArt, pumpTiles, shade, disc, star, flier, LAKE_R, rng } from "./burg-art.js?v=4";
 export { tileImage, drawTileArt, pumpTiles };
 const hubOf = T => T.hub || T.monPos || [0, 0];
 

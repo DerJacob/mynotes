@@ -10,6 +10,7 @@
 // =====================================================================
 
 import { rulesFor, setBotRules, reviveBot, changeRules as changeRulesBase } from "./rules-split.js?v=1";
+import * as ST from "./insel-stats.js?v=1";
 
 export const RES = ["wood", "brick", "sheep", "wheat", "ore"];
 export const RES_NAME = { wood: "Holz", brick: "Lehm", sheep: "Wolle", wheat: "Getreide", ore: "Erz" };
@@ -809,10 +810,20 @@ export function act(G, a) {
   G.fx = [];
   const fn = ACTIONS[a.type];
   if (!fn) return "Unbekannte Aktion";
+  const before = ST.pre(G);
   const err = fn(G, a);
   if (!err) checkWin(G);
+  if (!err) try { ST.tally(G, a, before, STATS_H); } catch (e) { console.warn("Statistik", e); }
   return err || null;
 }
+/** Helfer für die Statistik */
+const hexOf = (G, i) => board(G).hexes.find(x => x.i === i);
+const STATS_H = {
+  vp: (G, p) => vp(G, p, G.phase === "over"),
+  hexOwners: (G, i) => { const hx = hexOf(G, i); return hx ? [...new Set(hx.verts.map(v => G.buildings[v] && G.buildings[v].p).filter(p => p != null))] : []; },
+  hexLabel: (G, i) => { const hx = hexOf(G, i); return hx ? (TERRAIN[hx.t] ? TERRAIN[hx.t].name : "Feld") + (hx.n ? " " + hx.n : "") : "Feld"; }
+};
+export const statsRender = ST.render;
 
 function checkWin(G) {
   if (G.phase === "setup" || G.phase === "over" || G.phase === "special" || G.endless) return;   // gewonnen wird nur im eigenen Zug
@@ -841,6 +852,10 @@ function produce(G, sum) {
   const demand = {}; for (const r of RES) demand[r] = new Map();
   const gold = {}, flows = [];
   for (const hex of b.hexes) {
+    if (hex.n === sum && hex.i === G.robber) {   // für die Statistik: was der Räuber verhindert
+      const r0 = TERRAIN[hex.t] && TERRAIN[hex.t].res;
+      if (r0) for (const v of hex.verts) { const bd = G.buildings[v]; if (bd) fx(G, { k: "blocked", p: bd.p, r: r0, n: bd.city ? rulesFor(G, bd.p).cityYield : 1 }); }
+    }
     if (hex.n !== sum || hex.i === G.robber) continue;
     const res = TERRAIN[hex.t] && TERRAIN[hex.t].res;
     if (!res) continue;

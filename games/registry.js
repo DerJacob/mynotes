@@ -7,6 +7,7 @@
 //   soon     true = steht schon im Katalog, ist aber noch nicht spielbar
 //   cat      Kategorie (siehe CATEGORIES) – bestimmt den Abschnitt auf der Spieleseite
 // =====================================================================
+import { mergeHistory } from "./stats.js?v=1";
 import { summary as worldsSummary, mergeRecords } from "./sandbox-worlds.js?v=10";
 import { PUZZLES, PUZZLE_ORDER } from "./raetsel-data.js?v=1";
 
@@ -51,7 +52,7 @@ export const GAMES = [
     title: "Inselsiedler",
     emoji: "🏝️",
     desc: "Siedeln, handeln, bauen nach den Regeln des Brettspiel-Klassikers – gegen Bots, mit eigenen Regeln und Insel-Editor.",
-    load: () => import("./insel.js?v=6"),
+    load: () => import("./insel.js?v=7"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
@@ -61,7 +62,7 @@ export const GAMES = [
       // Zähler: das Maximum. Laufendes Spiel, eigene Inseln und Regelwerke: vom neueren Stand (sonst kämen gelöschte zurück).
       const n = (b.t || 0) >= (a.t || 0) ? b : a;
       return { played: Math.max(a.played || 0, b.played || 0), wins: Math.max(a.wins || 0, b.wins || 0),
-        saved: n.saved || null, last: n.last, maps: n.maps || [], rulesets: n.rulesets || [] };
+        saved: n.saved || null, last: n.last, maps: n.maps || [], rulesets: n.rulesets || [], history: mergeHistory(a.history, b.history) };
     }
   },
   {
@@ -71,7 +72,7 @@ export const GAMES = [
     emoji: "🏰",
     desc: "Plättchen legen, Städte, Straßen und Klöster bauen – nach den Regeln des Lege-Klassikers, mit allen Big-Box-Erweiterungen.",
     more: "Grundspiel plus Fluss, Abt, Wirtshäuser & Kathedralen, Händler & Baumeister, Fluggeräte, Depeschen, Fähren, Goldminen, Magier & Hexe, Räuber und Kornkreise – alles einzeln schaltbar, mit eigenen Regeln und eigenem Stapel.",
-    load: () => import("./burg.js?v=5"),
+    load: () => import("./burg.js?v=6"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
@@ -79,7 +80,7 @@ export const GAMES = [
     },
     merge: (a, b) => {
       const n = (b.t || 0) >= (a.t || 0) ? b : a;
-      return { played: Math.max(a.played || 0, b.played || 0), wins: Math.max(a.wins || 0, b.wins || 0), saved: n.saved || null, last: n.last, rulesets: n.rulesets || [] };
+      return { played: Math.max(a.played || 0, b.played || 0), wins: Math.max(a.wins || 0, b.wins || 0), saved: n.saved || null, last: n.last, rulesets: n.rulesets || [], history: mergeHistory(a.history, b.history) };
     }
   },
   {
@@ -89,7 +90,7 @@ export const GAMES = [
     emoji: "🚂",
     desc: "Wagenkarten sammeln, Strecken bauen und geheime Ziele verbinden – auf den Karten Europa, USA, Schweiz, Indien, Deutschland und NRW.",
     more: "Sechs Spielpläne: Europa (Tunnel, Fähren, Bahnhöfe), USA (das Original), Schweiz (Loks nur für Tunnel, Länder-Ziele), Indien (Fähren, Große Rundreise) sowie zwei eigene Pläne: Deutschland (Fahrgäste, kurze und lange Ziele) und NRW (Tunnel im Sauerland, Regionen-Ziele). Bots in zwei Stärken, mehrere Menschen an einem Gerät (mit verdeckten Karten) und ein Regel-Editor mit Vorlagen.",
-    load: () => import("./zug.js?v=5"),
+    load: () => import("./zug.js?v=6"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
@@ -97,7 +98,7 @@ export const GAMES = [
     },
     merge: (a, b) => {
       const n = (b.t || 0) >= (a.t || 0) ? b : a;
-      return { played: Math.max(a.played || 0, b.played || 0), wins: Math.max(a.wins || 0, b.wins || 0), saved: n.saved || null, last: n.last, rulesets: n.rulesets || [] };
+      return { played: Math.max(a.played || 0, b.played || 0), wins: Math.max(a.wins || 0, b.wins || 0), saved: n.saved || null, last: n.last, rulesets: n.rulesets || [], history: mergeHistory(a.history, b.history) };
     }
   },
   {
@@ -107,7 +108,7 @@ export const GAMES = [
     emoji: "🎩",
     desc: "Straßen kaufen, Häuser und Hotels bauen, Miete kassieren – von der Badstraße bis zur Schlossallee.",
     more: "Das klassische deutsche Brett mit den offiziellen Regeln: Versteigerungen, Handel, Hypotheken, gleichmäßiges Bauen mit begrenzten Häusern, Gefängnis und Bankrott. Ereignis- und Gemeinschaftskarten mit eigenen Texten. Bots, die bieten und handeln, mehrere Menschen an einem Gerät und ein Regel-Editor mit Hausregel-Vorlagen (Frei-Parken-Topf, Kurzspiel, Zeitlimit).",
-    load: () => import("./mono.js?v=3"),
+    load: () => import("./mono.js?v=4"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
@@ -115,7 +116,7 @@ export const GAMES = [
     },
     merge: (a, b) => {
       const n = (b.t || 0) >= (a.t || 0) ? b : a;
-      return { played: Math.max(a.played || 0, b.played || 0), wins: Math.max(a.wins || 0, b.wins || 0), saved: n.saved || null, last: n.last, rulesets: n.rulesets || [] };
+      return { played: Math.max(a.played || 0, b.played || 0), wins: Math.max(a.wins || 0, b.wins || 0), saved: n.saved || null, last: n.last, rulesets: n.rulesets || [], history: mergeHistory(a.history, b.history) };
     }
   },
   {
@@ -125,7 +126,7 @@ export const GAMES = [
     emoji: "📈",
     desc: "Monopoly mit echter Wirtschaft: Aktienkurse, Konjunktur, Energie und Heizkosten, Kredite – und Steuern, bei denen man tricksen kann.",
     more: "Eigenes Brett mit acht Branchen von Handwerk bis Tech, deren Kurse die Mieten bestimmen. Konjunktur und Leitzins schwanken, Jahreszeiten treiben die Heizkosten, Kohle-, Gas-, Solar- und Windkraftwerke liefern Strom. Aktien mit Dividende, Bankkredite, Umsatz als passives Einkommen und eine Quartalsabrechnung über dem Start. Bei der Steuer: ehrlich, Steuerberater oder Tricksen mit Prüfungsrisiko. Bots, die handeln und spekulieren, Regel-Editor mit Vorlagen.",
-    load: () => import("./wirt.js?v=1"),
+    load: () => import("./wirt.js?v=2"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
@@ -133,7 +134,7 @@ export const GAMES = [
     },
     merge: (a, b) => {
       const n = (b.t || 0) >= (a.t || 0) ? b : a;
-      return { played: Math.max(a.played || 0, b.played || 0), wins: Math.max(a.wins || 0, b.wins || 0), saved: n.saved || null, last: n.last, rulesets: n.rulesets || [] };
+      return { played: Math.max(a.played || 0, b.played || 0), wins: Math.max(a.wins || 0, b.wins || 0), saved: n.saved || null, last: n.last, rulesets: n.rulesets || [], history: mergeHistory(a.history, b.history) };
     }
   },
   {
