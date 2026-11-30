@@ -932,3 +932,38 @@ select.is-input { padding-right: 6px; }
   .rz-go { flex: 1 1 100%; }
   .rz-btns .btn.ghost { flex: 1 1 auto; padding-left: 10px; padding-right: 10px; }
 }
+
+/* ===== Regel-Editor: getrennt für Menschen und Bots ===== */
+.rk-f { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 8px; font-size: .88rem; }
+.rk-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; min-width: 0; }
+.rk-f.chk .rk-row { justify-content: flex-start; }
+.rk-l { display: flex; flex-direction: column; min-width: 0; }
+.rk-l small { color: var(--muted); font-size: .75rem; }
+.rk-l small.rk-lock { color: var(--accent); }
+.rk-cb { width: 18px; height: 18px; accent-color: var(--accent); flex: none; margin: 0; }
+.rk-sp { border: 1px solid var(--line); background: transparent; border-radius: 8px; padding: 0 5px; font-size: .78rem; cursor: pointer; min-width: 38px; height: 26px; color: var(--text); opacity: .5; transition: opacity .12s, border-color .12s; }
+.rk-sp:hover, .rk-sp:focus-visible { opacity: 1; border-color: var(--accent); }
+.rk-sp.on { opacity: 1; background: color-mix(in srgb, var(--accent) 16%, transparent); border-color: var(--accent); }
+.rk-sp.none { visibility: hidden; pointer-events: none; }
+.rk-two { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 6px 12px; padding: 7px 10px; border-radius: 10px; background: var(--hover); }
+.rk-side { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: .8rem; min-width: 0; }
+.rk-side > span { white-space: nowrap; }
+.rk-side.bot > span { color: var(--accent); font-weight: 600; }
+.rk-side select.is-input { min-width: 0; max-width: 100%; flex: 1; }
+.rk-note { font-size: .84rem; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; line-height: 1.45; }
+.rk-note b { color: var(--text); }
+.rk-modal-body { display: flex; flex-direction: column; gap: 10px; max-height: 62vh; overflow-y: auto; padding-right: 4px; }
+.rk-modal-body .is-rgrid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.is-mbox.rk-wide { width: min(980px, 100%); }
+.is-input:disabled, .rk-cb:disabled { opacity: .5; cursor: not-allowed; }
+.is-costfields { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 10px 18px; }
+.is-costrow { display: flex; gap: 4px; flex-wrap: wrap; }
+.is-costcell { display: inline-flex; align-items: center; gap: 2px; font-size: .9rem; }
+.rk-two .is-costrow { gap: 2px; }
+.rk-row { flex-wrap: wrap; }
+.rk-row > .rk-l { flex: 1 1 120px; }
+.rk-row > select.is-input { flex: 1 1 150px; max-width: 100%; min-width: 0; }
+@media (max-width: 760px) {
+  .is-modal:has(> .rk-wide) { position: fixed; z-index: 1001; }
+  .rk-modal-body { max-height: 68vh; }
+}

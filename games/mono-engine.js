@@ -4,6 +4,7 @@
 // Phasen: roll (würfeln, vorher verwalten/handeln) · buy (kaufen oder versteigern) · auction · debt (Geld beschaffen
 // oder Bankrott) · post (nach dem Wurf: verwalten, Zug beenden) · offer (Handelsangebot beantworten) · over
 // =====================================================================
+import { rulesFor, setBotRules, reviveBot, changeRules as changeRulesBase } from "./rules-split.js?v=1";
 import { FIELDS, GROUPS, GROUP_ORDER, GROUP_FIELDS, RAILS, UTILS, RAIL_RENT, CHANCE, CHEST, CARD_BY_ID, JAIL, GO, BUYABLE, PLAYER_COLORS, TOKENS } from "./mono-data.js?v=1";
 export { FIELDS, GROUPS, GROUP_ORDER, GROUP_FIELDS, RAILS, UTILS, CARD_BY_ID, JAIL, BUYABLE, PLAYER_COLORS, TOKENS };
 export { TOKEN_NAME, CHANCE, CHEST } from "./mono-data.js?v=1";
@@ -51,6 +52,19 @@ export function normalizeRules(r) {
   for (const k of ["goDouble", "auction", "rentInJail", "evenBuild", "limitHouses", "doubleRent", "tripleJail"]) o[k] = !!o[k];
   return o;
 }
+/** Regeln, die für Menschen und Bots getrennt eingestellt werden können */
+export const SPLIT_RULES = ["startMoney", "salary", "goDouble", "incomeTax", "luxuryTax", "auction", "jailFine", "jailTries", "rentInJail", "evenBuild", "doubleRent", "interest", "tripleJail", "startDeeds"];
+/** Regeln, die nur beim Spielstart wirken (im laufenden Spiel gesperrt) */
+export const SETUP_RULES = ["startMoney", "startDeeds", "hotelAfter"];
+/** Regeln für Spieler p (Bots können eigene Werte haben) */
+export const rulesOf = (G, p) => rulesFor(G, p);
+/** Regeln im laufenden Spiel ändern */
+export function changeRules(G, rules, bot, note) {
+  G.fx = [];
+  const ch = changeRulesBase(G, rules, bot, { split: SPLIT_RULES, locked: SETUP_RULES, normalize: normalizeRules });
+  if (ch.length) { log(G, null, "Die Regeln wurden geändert" + (note ? ": " + note : "") + "."); fx(G, { k: "rules" }); }
+  return ch;
+}
 export const presetRules = id => normalizeRules((RULE_PRESETS.find(p => p.id === id) || RULE_PRESETS[0]).rules);
 
 // ---------------------------------------------------------------------
@@ -73,8 +87,8 @@ export const owns = (G, p) => BUYABLE.filter(i => G.owner[i] === p);
 export const hasMonopoly = (G, p, g) => GROUP_FIELDS[g].every(i => G.owner[i] === p);
 export const groupHasBuildings = (G, g) => GROUP_FIELDS[g].some(i => (G.houses[i] || 0) > 0);
 export const mortgageValue = i => Math.floor(FIELDS[i].price / 2);
-export const unmortgageCost = (G, i) => Math.ceil(mortgageValue(i) * (1 + G.rules.interest / 100));
-export const interestOf = (G, i) => Math.ceil(mortgageValue(i) * G.rules.interest / 100);
+export const unmortgageCost = (G, i, p = G.owner[i]) => Math.ceil(mortgageValue(i) * (1 + rulesFor(G, p).interest / 100));
+export const interestOf = (G, i, p = G.owner[i]) => Math.ceil(mortgageValue(i) * rulesFor(G, p).interest / 100);
 export const housePrice = i => GROUPS[FIELDS[i].group].house;
 /** Häuser und Hotels eines Spielers */
 export function buildings(G, p) {
@@ -122,7 +136,7 @@ export function rentOf(G, i, dice = 7, opt = {}) {
   if (f.t === "street") {
     const n = G.houses[i] || 0;
     if (n) return f.rent[Math.min(5, n > G.rules.hotelAfter ? 5 : n)];
-    return f.rent[0] * (G.rules.doubleRent && hasMonopoly(G, o, f.group) ? 2 : 1);
+    return f.rent[0] * (rulesFor(G, o).doubleRent && hasMonopoly(G, o, f.group) ? 2 : 1);
   }
   if (f.t === "rail") { const n = RAILS.filter(r => G.owner[r] === o).length; return RAIL_RENT[n] * (opt.double ? 2 : 1); }
   if (f.t === "util") { const n = UTILS.filter(r => G.owner[r] === o).length; return dice * (opt.ten ? 10 : n >= 2 ? 10 : 4); }
@@ -132,7 +146,7 @@ export function rentOf(G, i, dice = 7, opt = {}) {
 // ---------------------------------------------------------------------
 // Neues Spiel
 // ---------------------------------------------------------------------
-export function newGame({ rules, players, start = null }) {
+export function newGame({ rules, bot = null, players, start = null }) {
   const R = normalizeRules(rules), n = players.length;
   const G = {
     v: 1, rules: R, turn: 1, round: 1,
@@ -147,11 +161,15 @@ export function newGame({ rules, players, start = null }) {
     debts: [], auction: null, auctionQueue: [], buy: null, offer: null, card: null,
     lastTrade: {}, bankrupts: 0, winners: null, log: [], fx: []
   };
+  setBotRules(G, bot, SPLIT_RULES, normalizeRules);
+  G.players.forEach((P, p) => { P.money = rulesFor(G, p).startMoney; });
   G.cur = G.who = start != null ? start : Math.floor(rnd() * n);
   G.first = G.cur;
-  if (R.startDeeds) {   // Kurzspiel: jeder kauft zufällige Straßen
+  const deeds = G.players.map((P, p) => rulesFor(G, p).startDeeds);
+  if (Math.max(...deeds)) {   // Kurzspiel: jeder kauft zufällige Straßen
     const pool = shuffle(BUYABLE.slice());
-    for (let k = 0; k < R.startDeeds; k++) for (let p = 0; p < n; p++) {
+    for (let k = 0; k < Math.max(...deeds); k++) for (let p = 0; p < n; p++) {
+      if (k >= deeds[p]) continue;
       const i = pool.pop(); if (i == null) break;
       G.owner[i] = p; G.players[p].money -= FIELDS[i].price;
     }
@@ -159,7 +177,7 @@ export function newGame({ rules, players, start = null }) {
   log(G, null, "Neues Spiel. " + pname(G, G.cur) + " beginnt.");
   return G;
 }
-export function revive(G) { G.rules = normalizeRules(G.rules); if (!G.fx) G.fx = []; if (!G.lastTrade) G.lastTrade = {}; return G; }
+export function revive(G) { G.rules = normalizeRules(G.rules); reviveBot(G, SPLIT_RULES, normalizeRules); if (!G.fx) G.fx = []; if (!G.lastTrade) G.lastTrade = {}; return G; }
 
 // ---------------------------------------------------------------------
 // Geld und Ablauf
@@ -251,7 +269,7 @@ function moveTo(G, p, to, viaGo = true) {
   if (viaGo && steps > 0 && from + steps >= 40) passGo(G, p, to === GO);
 }
 function passGo(G, p, exact) {
-  const amt = G.rules.salary * (exact && G.rules.goDouble ? 2 : 1);
+  const R = rulesFor(G, p), amt = R.salary * (exact && R.goDouble ? 2 : 1);
   receive(G, p, amt, "go");
   log(G, p, pname(G, p) + (exact ? " landet auf Los: " : " kommt über Los: ") + "+" + fmt(amt) + ".");
 }
@@ -264,13 +282,13 @@ function toJail(G, p, why) {
 }
 /** Feld auswerten, auf dem p gelandet ist */
 function land(G, p, opt = {}) {
-  const P = G.players[p], i = P.pos, f = FIELDS[i], R = G.rules;
+  const P = G.players[p], i = P.pos, f = FIELDS[i], R = G.rules;   // global: Frei Parken
   if (f.price) {
     const o = G.owner[i];
     if (o == null) { G.buy = i; return; }
     if (o === p) return;
     if (G.mortgaged[i]) { log(G, p, f.name + " ist mit einer Hypothek belastet – keine Miete."); return; }
-    if (G.players[o].jail && !R.rentInJail) { log(G, p, pname(G, o) + " sitzt im Gefängnis – keine Miete."); return; }
+    if (G.players[o].jail && !rulesFor(G, o).rentInJail) { log(G, p, pname(G, o) + " sitzt im Gefängnis – keine Miete."); return; }
     let dice = G.dice ? G.dice[0] + G.dice[1] : 7;
     if (opt.ten) { const d = [1 + Math.floor(rnd() * 6), 1 + Math.floor(rnd() * 6)]; dice = d[0] + d[1]; fx(G, { k: "dice", d, extra: true }); }
     const rent = rentOf(G, i, dice, opt);
@@ -280,7 +298,7 @@ function land(G, p, opt = {}) {
   }
   switch (f.t) {
     case "tax": {
-      const amt = R[f.key];
+      const amt = rulesFor(G, p)[f.key];
       log(G, p, pname(G, p) + " zahlt " + f.name + ": " + fmt(amt) + ".");
       pay(G, p, null, amt, "tax", true);
       break;
@@ -366,7 +384,7 @@ function endAuction(G) {
 // Bauen und Hypotheken
 // ---------------------------------------------------------------------
 export function canBuild(G, p, i) {
-  const f = FIELDS[i], R = G.rules;
+  const f = FIELDS[i], R = G.rules, even = rulesFor(G, p).evenBuild;
   if (f.t !== "street") return "Nur auf Straßen kann man bauen.";
   if (G.owner[i] !== p) return "Die Straße gehört dir nicht.";
   if (!hasMonopoly(G, p, f.group)) return "Du brauchst erst alle Straßen der Farbe " + GROUPS[f.group].name + ".";
@@ -374,7 +392,7 @@ export function canBuild(G, p, i) {
   if (gf.some(j => G.mortgaged[j])) return "Auf einer Straße dieser Farbe liegt eine Hypothek.";
   const n = G.houses[i] || 0;
   if (n > R.hotelAfter) return "Hier steht schon ein Hotel.";
-  if (R.evenBuild && gf.some(j => (G.houses[j] || 0) < n)) return "Gleichmäßig bauen: erst die anderen Straßen der Farbe.";
+  if (even && gf.some(j => (G.houses[j] || 0) < n)) return "Gleichmäßig bauen: erst die anderen Straßen der Farbe.";
   const st = bankStock(G);
   if (n === R.hotelAfter) { if (st.hotels <= 0) return "Die Bank hat keine Hotels mehr."; }
   else if (st.houses <= 0) return "Die Bank hat keine Häuser mehr.";
@@ -382,7 +400,7 @@ export function canBuild(G, p, i) {
   return null;
 }
 export function canSell(G, p, i) {
-  const f = FIELDS[i], R = G.rules;
+  const f = FIELDS[i], R = rulesFor(G, p);
   if (G.owner[i] !== p) return "Die Straße gehört dir nicht.";
   const n = G.houses[i] || 0;
   if (!n) return "Hier steht nichts.";
@@ -423,8 +441,8 @@ export function tradeError(G, o) {
     for (const c of side.cards) if (!pl.cards.includes(c)) return pl.name + " hat diese Freikarte nicht.";
   }
   // Zinsen für übernommene Hypotheken
-  const intA = w.fields.filter(i => G.mortgaged[i]).reduce((s, i) => s + interestOf(G, i), 0);
-  const intB = g.fields.filter(i => G.mortgaged[i]).reduce((s, i) => s + interestOf(G, i), 0);
+  const intA = w.fields.filter(i => G.mortgaged[i]).reduce((s, i) => s + interestOf(G, i, o.from), 0);
+  const intB = g.fields.filter(i => G.mortgaged[i]).reduce((s, i) => s + interestOf(G, i, o.to), 0);
   if (A.money - g.money + w.money < intA) return A.name + " hat nicht genug Geld (inklusive Hypothekenzinsen).";
   if (B.money - w.money + g.money < intB) return B.name + " hat nicht genug Geld (inklusive Hypothekenzinsen).";
   if (g.money > A.money) return A.name + " hat nicht so viel Geld.";
@@ -434,8 +452,8 @@ export function tradeError(G, o) {
 function doTrade(G, o) {
   const A = G.players[o.from], B = G.players[o.to];
   A.money += o.get.money - o.give.money; B.money += o.give.money - o.get.money;
-  for (const i of o.give.fields) { G.owner[i] = o.to; if (G.mortgaged[i]) B.money -= interestOf(G, i); }
-  for (const i of o.get.fields) { G.owner[i] = o.from; if (G.mortgaged[i]) A.money -= interestOf(G, i); }
+  for (const i of o.give.fields) { if (G.mortgaged[i]) B.money -= interestOf(G, i, o.to); G.owner[i] = o.to; }
+  for (const i of o.get.fields) { if (G.mortgaged[i]) A.money -= interestOf(G, i, o.from); G.owner[i] = o.from; }
   for (const c of o.give.cards) { A.cards.splice(A.cards.indexOf(c), 1); B.cards.push(c); }
   for (const c of o.get.cards) { B.cards.splice(B.cards.indexOf(c), 1); A.cards.push(c); }
   fx(G, { k: "trade", from: o.from, to: o.to });
@@ -458,7 +476,7 @@ function goBankrupt(G, p) {
   if (to != null) {
     const C = G.players[to];
     C.money += cash;
-    for (const i of props) { G.owner[i] = to; if (G.mortgaged[i]) C.money -= Math.min(C.money, interestOf(G, i)); }
+    for (const i of props) { G.owner[i] = to; if (G.mortgaged[i]) C.money -= Math.min(C.money, interestOf(G, i, to)); }
     C.cards.push(...P.cards);
     log(G, p, pname(G, p) + " ist pleite – alles geht an " + pname(G, to) + ".");
   } else {
@@ -479,7 +497,7 @@ function goBankrupt(G, p) {
 const ACTIONS = {
   roll(G) {
     if (G.phase !== "roll") return "Jetzt kannst du nicht würfeln.";
-    const p = G.cur, P = G.players[p], R = G.rules;
+    const p = G.cur, P = G.players[p], R = rulesFor(G, p);
     const d = [1 + Math.floor(rnd() * 6), 1 + Math.floor(rnd() * 6)], dbl = d[0] === d[1], sum = d[0] + d[1];
     G.dice = d; G.rolled = true; G.again = false;
     fx(G, { k: "dice", d, p });
@@ -507,11 +525,12 @@ const ACTIONS = {
   jailPay(G) {
     const p = G.cur, P = G.players[p];
     if (G.phase !== "roll" || !P.jail) return "Du bist nicht im Gefängnis.";
-    if (P.money < G.rules.jailFine) return "Dafür fehlt dir das Geld.";
-    P.money -= G.rules.jailFine; if (G.rules.freeParking !== "none") G.pot += G.rules.jailFine;
+    const fine = rulesFor(G, p).jailFine;
+    if (P.money < fine) return "Dafür fehlt dir das Geld.";
+    P.money -= fine; if (G.rules.freeParking !== "none") G.pot += fine;
     P.jail = false; P.jailTries = 0;
-    fx(G, { k: "pay", from: p, to: null, amount: G.rules.jailFine, why: "jail" }); fx(G, { k: "free", p });
-    log(G, p, pname(G, p) + " zahlt " + fmt(G.rules.jailFine) + " und ist frei.");
+    fx(G, { k: "pay", from: p, to: null, amount: fine, why: "jail" }); fx(G, { k: "free", p });
+    log(G, p, pname(G, p) + " zahlt " + fmt(fine) + " und ist frei.");
   },
   jailCard(G) {
     const p = G.cur, P = G.players[p];
@@ -535,7 +554,7 @@ const ACTIONS = {
   decline(G) {
     if (G.phase !== "buy" || G.buy == null) return "Hier gibt es nichts zu kaufen.";
     const i = G.buy; G.buy = null;
-    if (G.rules.auction) { log(G, G.cur, pname(G, G.cur) + " kauft " + FIELDS[i].name + " nicht."); startAuction(G, i, G.cur); }
+    if (rulesFor(G, G.cur).auction) { log(G, G.cur, pname(G, G.cur) + " kauft " + FIELDS[i].name + " nicht."); startAuction(G, i, G.cur); }
     else { log(G, G.cur, pname(G, G.cur) + " kauft " + FIELDS[i].name + " nicht."); resume(G); }
   },
   bid(G, { amount }) {
@@ -709,7 +728,7 @@ export function tradeScore(G, p, o) {
   const cards = sign * (o.get.cards.length - o.give.cards.length) * 30;
   // Zinsen für Hypotheken, die p übernimmt
   const takes = p === o.from ? o.get.fields : o.give.fields;
-  money -= takes.filter(i => G.mortgaged[i]).reduce((s, i) => s + interestOf(G, i), 0);
+  money -= takes.filter(i => G.mortgaged[i]).reduce((s, i) => s + interestOf(G, i, p), 0);
   // Geld ist weniger wert, wenn man viel davon hat – knappes Geld mehr
   const cash = G.players[p].money;
   money *= cash < 300 ? 1.4 : cash < 800 ? 1.1 : cash < 1500 ? 0.9 : cash < 3000 ? 0.7 : 0.55;
@@ -841,7 +860,7 @@ function tradeIdea(G, p) {
 }
 /** Nächste Aktion für den Bot G.who */
 export function botAction(G) {
-  const p = G.who, P = G.players[p], R = G.rules, easy = P.level === "easy";
+  const p = G.who, P = G.players[p], R = rulesFor(G, p), easy = P.level === "easy";
   switch (G.phase) {
     case "offer": return { type: "respond", accept: botAccepts(G, p, G.offer) };
     case "auction": {

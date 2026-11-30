@@ -51,7 +51,7 @@ export const GAMES = [
     title: "Inselsiedler",
     emoji: "🏝️",
     desc: "Siedeln, handeln, bauen nach den Regeln des Brettspiel-Klassikers – gegen Bots, mit eigenen Regeln und Insel-Editor.",
-    load: () => import("./insel.js?v=5"),
+    load: () => import("./insel.js?v=6"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
@@ -71,7 +71,7 @@ export const GAMES = [
     emoji: "🏰",
     desc: "Plättchen legen, Städte, Straßen und Klöster bauen – nach den Regeln des Lege-Klassikers, mit allen Big-Box-Erweiterungen.",
     more: "Grundspiel plus Fluss, Abt, Wirtshäuser & Kathedralen, Händler & Baumeister, Fluggeräte, Depeschen, Fähren, Goldminen, Magier & Hexe, Räuber und Kornkreise – alles einzeln schaltbar, mit eigenen Regeln und eigenem Stapel.",
-    load: () => import("./burg.js?v=4"),
+    load: () => import("./burg.js?v=5"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
@@ -89,7 +89,7 @@ export const GAMES = [
     emoji: "🚂",
     desc: "Wagenkarten sammeln, Strecken bauen und geheime Ziele verbinden – auf den Karten Europa, USA, Schweiz, Indien, Deutschland und NRW.",
     more: "Sechs Spielpläne: Europa (Tunnel, Fähren, Bahnhöfe), USA (das Original), Schweiz (Loks nur für Tunnel, Länder-Ziele), Indien (Fähren, Große Rundreise) sowie zwei eigene Pläne: Deutschland (Fahrgäste, kurze und lange Ziele) und NRW (Tunnel im Sauerland, Regionen-Ziele). Bots in zwei Stärken, mehrere Menschen an einem Gerät (mit verdeckten Karten) und ein Regel-Editor mit Vorlagen.",
-    load: () => import("./zug.js?v=4"),
+    load: () => import("./zug.js?v=5"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
@@ -107,7 +107,7 @@ export const GAMES = [
     emoji: "🎩",
     desc: "Straßen kaufen, Häuser und Hotels bauen, Miete kassieren – von der Badstraße bis zur Schlossallee.",
     more: "Das klassische deutsche Brett mit den offiziellen Regeln: Versteigerungen, Handel, Hypotheken, gleichmäßiges Bauen mit begrenzten Häusern, Gefängnis und Bankrott. Ereignis- und Gemeinschaftskarten mit eigenen Texten. Bots, die bieten und handeln, mehrere Menschen an einem Gerät und ein Regel-Editor mit Hausregel-Vorlagen (Frei-Parken-Topf, Kurzspiel, Zeitlimit).",
-    load: () => import("./mono.js?v=1"),
+    load: () => import("./mono.js?v=2"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";

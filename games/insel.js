@@ -5,9 +5,10 @@
 // Spielstand (verschlüsselt im Drive über ctx.save):
 //   { played, wins, saved (laufendes Spiel), maps (eigene Karten), rulesets (eigene Regelwerke), last (letzte Einstellungen) }
 // =====================================================================
-import * as E from "./insel-engine.js?v=4";
-import { drawBoard, boundsOf, fitView, hexAtPoint, nearestVert, nearestEdge, TERRAIN_COLOR, RES_COLOR } from "./insel-draw.js?v=4";
+import * as E from "./insel-engine.js?v=5";
+import { drawBoard, boundsOf, fitView, hexAtPoint, nearestVert, nearestEdge, TERRAIN_COLOR, RES_COLOR } from "./insel-draw.js?v=5";
 import { createAudio } from "./insel-audio.js?v=2";
+import { ruleKit, splitNote, botTag, tidyBot } from "./rules-edit.js?v=1";
 
 const BOT_NAMES = ["Anna", "Bruno", "Clara", "Doris", "Emil", "Frieda", "Gustav", "Hanna"];
 const SPEED = { fast: 150, normal: 520, slow: 1000 };
@@ -81,7 +82,14 @@ export function mount(root, ctx) {
     const p = E.RULE_PRESETS.find(x => x.id === c.rulesId) || E.RULE_PRESETS[0];
     return E.normalizeRules(p.rules);
   }
-  function rulesSummary(R) {
+  /** Abweichungen für Bots im gewählten Regelwerk */
+  function currentBot() {
+    const c = rec.last;
+    if (c.rulesId === "custom") return clone(c.bot || {});
+    if (c.rulesId && c.rulesId.startsWith("saved:")) { const s = rec.rulesets.find(x => "saved:" + x.id === c.rulesId); if (s) return clone(s.bot || {}); }
+    return {};
+  }
+  function rulesSummary(R, bot) {
     const D = E.DEFAULT_RULES, out = [];
     out.push(R.vpToWin + " Siegpunkte zum Sieg");
     out.push("Bank " + R.bankRate + ":1, Häfen " + R.portGeneric + ":1 / " + R.portSpecial + ":1");
@@ -107,6 +115,7 @@ export function mount(root, ctx) {
     if (JSON.stringify(R.pieces) !== JSON.stringify(D.pieces)) out.push(R.pieces.road + " Straßen, " + R.pieces.settlement + " Siedlungen, " + R.pieces.city + " Städte");
     if (!R.bankSize) out.push("Bank unbegrenzt");
     if (R.cityYield !== 2) out.push("Städte bringen " + R.cityYield);
+    const bt = botTag(bot); if (bt) out.push(bt);
     return out;
   }
 
@@ -219,7 +228,7 @@ export function mount(root, ctx) {
       rulesInfo.textContent = "";
       const p = E.RULE_PRESETS.find(x => x.id === c.rulesId);
       if (p) rulesInfo.appendChild(h("div", { class: "is-muted" }, p.desc));
-      rulesInfo.appendChild(h("div", { class: "is-tags" }, rulesSummary(currentRules()).map(t => h("span", { class: "is-tag" }, t))));
+      rulesInfo.appendChild(h("div", { class: "is-tags" }, rulesSummary(currentRules(), currentBot()).map(t => h("span", { class: "is-tag" }, t))));
     };
     drawRulesInfo();
 
@@ -287,7 +296,7 @@ export function mount(root, ctx) {
     if (rec.saved && rec.saved.phase !== "over" && !confirm("Dein gespeichertes Spiel wird dabei ersetzt. Trotzdem ein neues Spiel starten?")) return;
     const map = E.resolveMap(previewMap);
     const players = c.seats.map((s, i) => ({ name: (s.name || "").trim() || (s.type === "bot" ? BOT_NAMES[i] : "Spieler " + (i + 1)), color: E.COLORS[s.color].c, bot: s.type === "bot", level: s.level }));
-    G = E.newGame({ map, rules: currentRules(), players, start: c.startMode === "first" ? 0 : null });
+    G = E.newGame({ map, rules: currentRules(), bot: currentBot(), players, start: c.startMode === "first" ? 0 : null });
     rec.saved = G; persist();
     show(gameScreen);
   }
@@ -295,76 +304,73 @@ export function mount(root, ctx) {
   // ===================================================================
   // Regel-Editor
   // ===================================================================
+  /** Abschnitte des Regel-Editors (Lobby und im Spiel) */
+  function ruleSections(K) {
+    const { num, chk, sel, sec, custom } = K;
+    const costRowInput = k => (get, set, dis) => h("div", { class: "is-costrow" }, E.RES.map(r => h("label", { class: "is-costcell", title: E.RES_NAME[r] },
+      h("span", null, E.RES_ICON[r]),
+      h("input", { class: "is-input is-num sm", type: "number", min: "0", max: "9", value: String((get() || {})[r] || 0), disabled: dis,
+        onchange: e => { const v = Math.max(0, Math.min(9, Math.round(+e.target.value || 0))); e.target.value = v; const c = { ...(get() || {}) }; if (v) c[r] = v; else delete c[r]; set(c); } }))));
+    return [
+      sec("Sieg",
+        num("Siegpunkte zum Gewinnen", "vpToWin", 3, 30),
+        num("Bonus für Längste Straße / Rittermacht", "bonusVP", 0, 5, "Punkte je Karte"),
+        num("Längste Straße ab", "longestRoadMin", 2, 15, "zusammenhängende Straßen"),
+        num("Größte Rittermacht ab", "largestArmyMin", 1, 15, "ausgespielte Ritter")),
+      sec("Würfel & Räuber",
+        sel("Würfel", "dice", [["random", "Echte Würfel (Zufall)"], ["deck", "Würfelstapel (36 Karten, fairer)"]]),
+        num("Keine 7 in den ersten Runden", "noSevenRounds", 0, 10, "eine 7 wird dann neu gewürfelt"),
+        chk("Räuber spielt mit", "robber", "bei 7 und Rittern"),
+        num("Abgeben bei mehr als … Karten", "discardLimit", 3, 99, "die Hälfte wird abgegeben"),
+        chk("Freundlicher Räuber", "friendlyRobber", "wer höchstens 2 Punkte hat, ist geschützt")),
+      sec("Handel",
+        num("Bank-Kurs", "bankRate", 1, 8, "x : 1"),
+        num("3:1-Hafen", "portGeneric", 1, 8, "x : 1"),
+        num("Spezialhafen", "portSpecial", 1, 8, "x : 1"),
+        chk("Handel mit Mitspielern", "playerTrade"),
+        chk("Bots machen Tauschangebote", "botOffers", "Bots fragen dich in ihrem Zug nach Rohstoffen"),
+        num("Bankvorrat je Rohstoff", "bankSize", 0, 99, "0 = unbegrenzt")),
+      sec("Start",
+        sel("Startrohstoffe", "setupResources", [["second", "von der zweiten Siedlung (Original)"], ["both", "von beiden Siedlungen"], ["none", "keine"]]),
+        num("Extra-Rohstoffe je Sorte", "startBonus", 0, 5),
+        num("Ertrag einer Stadt", "cityYield", 1, 4, "Rohstoffe pro Wurf")),
+      sec("Entwicklungskarten",
+        chk("Entwicklungskarten im Spiel", "devCards"),
+        ...E.DEV.map(k => num(E.DEV_NAME[k], "deck." + k, 0, 40, "Anzahl im Stapel")),
+        chk("Im Kaufzug spielbar", "devSameTurn"),
+        num("Karten pro Zug", "devPerTurn", 1, 5)),
+      sec("Seefahrer",
+        chk("Schiffe", "ships", "über das Meer zu anderen Inseln"),
+        chk("Schiffe versetzen", "shipMove", "ein offenes Schiff pro Zug"),
+        chk("Pirat", "pirate", "nur mit Schiffen – sperrt Meerfelder und kapert Karten"),
+        num("Bonus für neue Inseln", "islandBonus", 0, 5, "Siegpunkte für die erste Siedlung auf jeder fremden Insel"),
+        num("Schiffe je Spieler", "pieces.ship", 0, 60)),
+      sec("Ablauf & Hausregeln",
+        sel("Sonder-Bauphase", "specialBuild", [["auto", "ab 5 Spielern (Original)"], ["on", "immer"], ["off", "nie"]], "nach jedem Zug dürfen alle anderen bauen"),
+        sel("Abstandsregel", "distanceRule", [["normal", "an (Original)"], ["off", "aus – Siedlungen dürfen nebeneinander"]], "zwischen zwei Siedlungen müssen 2 Kanten liegen"),
+        num("Straße kapern mit … Rittern", "roadCapture", 0, 10, "0 = aus · Ritterkarten ausspielen, fremde Straße an deinem Netz übernehmen")),
+      sec("Figuren je Spieler",
+        num("Straßen", "pieces.road", 2, 60),
+        num("Siedlungen", "pieces.settlement", 2, 20),
+        num("Städte", "pieces.city", 0, 20)),
+      h("section", { class: "is-card is-rsec wide" }, h("h3", { class: "is-card-h" }, "Baukosten"),
+        h("div", { class: "is-fields is-costfields" }, ["road", "ship", "settlement", "city", "dev"].map(k => custom(E.BUILD_NAME[k], "costs." + k, costRowInput(k)))))
+    ];
+  }
   function rulesEditor() {
     const c = rec.last;
-    const draft = clone(currentRules());
+    const draft = clone(currentRules()), bot = currentBot();
     const editing = c.rulesId.startsWith("saved:") ? rec.rulesets.find(x => "saved:" + x.id === c.rulesId) : null;
     let name = editing ? editing.name : "Meine Regeln";
-    const num = (label, get, set, min, max, hint) => h("label", { class: "is-field" },
-      h("span", null, label, hint ? h("small", null, hint) : null),
-      h("input", { class: "is-input is-num", type: "number", min: String(min), max: String(max), value: String(get()), onchange: e => { const v = Math.max(min, Math.min(max, Math.round(+e.target.value || 0))); set(v); e.target.value = v; } }));
-    const chk = (label, get, set, hint) => h("label", { class: "is-field is-check" },
-      h("input", { type: "checkbox", checked: !!get(), onchange: e => set(e.target.checked) }),
-      h("span", null, label, hint ? h("small", null, hint) : null));
-    const sel = (label, get, set, opts, hint) => h("label", { class: "is-field" },
-      h("span", null, label, hint ? h("small", null, hint) : null),
-      h("select", { class: "is-input", onchange: e => set(e.target.value) }, opts.map(([v, t]) => h("option", { value: v, selected: get() === v }, t))));
-    const sec = (title, ...kids) => h("section", { class: "is-card is-rsec" }, h("h3", { class: "is-card-h" }, title), h("div", { class: "is-fields" }, ...kids));
-
-    const costTable = h("table", { class: "is-costs" },
-      h("tr", null, h("th", null, ""), E.RES.map(r => h("th", { title: E.RES_NAME[r] }, E.RES_ICON[r]))),
-      Object.keys(draft.costs).map(k => h("tr", null, h("td", null, E.BUILD_NAME[k]),
-        E.RES.map(r => h("td", null, h("input", { class: "is-input is-num sm", type: "number", min: "0", max: "9", value: String(draft.costs[k][r] || 0),
-          onchange: e => { const v = Math.max(0, Math.min(9, Math.round(+e.target.value || 0))); e.target.value = v; if (v) draft.costs[k][r] = v; else delete draft.costs[k][r]; } }))))));
-
+    const K = ruleKit(h, { draft, bot, split: E.SPLIT_RULES });
+    const out = () => { const r = E.normalizeRules(draft); return { rules: r, bot: tidyBot(r, bot) }; };
     const el = h("div", { class: "is-redit" },
       h("div", { class: "is-head" },
         btn("← Zurück", () => show(lobby)),
         h("div", { class: "is-title sm" }, "Regeln anpassen"),
-        h("div", { class: "is-row" }, btn("Original-Werte", () => { Object.assign(draft, clone(E.DEFAULT_RULES)); show(() => { rulesEditorFrom(draft); }); }))),
-      h("div", { class: "is-rgrid" },
-        sec("Sieg",
-          num("Siegpunkte zum Gewinnen", () => draft.vpToWin, v => draft.vpToWin = v, 3, 30),
-          num("Bonus für Längste Straße / Rittermacht", () => draft.bonusVP, v => draft.bonusVP = v, 0, 5, "Punkte je Karte"),
-          num("Längste Straße ab", () => draft.longestRoadMin, v => draft.longestRoadMin = v, 2, 15, "zusammenhängende Straßen"),
-          num("Größte Rittermacht ab", () => draft.largestArmyMin, v => draft.largestArmyMin = v, 1, 15, "ausgespielte Ritter")),
-        sec("Würfel & Räuber",
-          sel("Würfel", () => draft.dice, v => draft.dice = v, [["random", "Echte Würfel (Zufall)"], ["deck", "Würfelstapel (36 Karten, fairer)"]]),
-          num("Keine 7 in den ersten Runden", () => draft.noSevenRounds, v => draft.noSevenRounds = v, 0, 10, "eine 7 wird dann neu gewürfelt"),
-          chk("Räuber spielt mit", () => draft.robber, v => draft.robber = v, "bei 7 und Rittern"),
-          num("Abgeben bei mehr als … Karten", () => draft.discardLimit, v => draft.discardLimit = v, 3, 99, "die Hälfte wird abgegeben"),
-          chk("Freundlicher Räuber", () => draft.friendlyRobber, v => draft.friendlyRobber = v, "wer höchstens 2 Punkte hat, ist geschützt")),
-        sec("Handel",
-          num("Bank-Kurs", () => draft.bankRate, v => draft.bankRate = v, 1, 8, "x : 1"),
-          num("3:1-Hafen", () => draft.portGeneric, v => draft.portGeneric = v, 1, 8, "x : 1"),
-          num("Spezialhafen", () => draft.portSpecial, v => draft.portSpecial = v, 1, 8, "x : 1"),
-          chk("Handel mit Mitspielern", () => draft.playerTrade, v => draft.playerTrade = v),
-          chk("Bots machen Tauschangebote", () => draft.botOffers, v => draft.botOffers = v, "Bots fragen dich in ihrem Zug nach Rohstoffen"),
-          num("Bankvorrat je Rohstoff", () => draft.bankSize, v => draft.bankSize = v, 0, 99, "0 = unbegrenzt")),
-        sec("Start",
-          sel("Startrohstoffe", () => draft.setupResources, v => draft.setupResources = v, [["second", "von der zweiten Siedlung (Original)"], ["both", "von beiden Siedlungen"], ["none", "keine"]]),
-          num("Extra-Rohstoffe je Sorte", () => draft.startBonus, v => draft.startBonus = v, 0, 5),
-          num("Ertrag einer Stadt", () => draft.cityYield, v => draft.cityYield = v, 1, 4, "Rohstoffe pro Wurf")),
-        sec("Entwicklungskarten",
-          chk("Entwicklungskarten im Spiel", () => draft.devCards, v => draft.devCards = v),
-          ...E.DEV.map(k => num(E.DEV_NAME[k], () => draft.deck[k], v => draft.deck[k] = v, 0, 40, "Anzahl im Stapel")),
-          chk("Im Kaufzug spielbar", () => draft.devSameTurn, v => draft.devSameTurn = v),
-          num("Karten pro Zug", () => draft.devPerTurn, v => draft.devPerTurn = v, 1, 5)),
-        sec("Seefahrer",
-          chk("Schiffe", () => draft.ships, v => draft.ships = v, "über das Meer zu anderen Inseln"),
-          chk("Schiffe versetzen", () => draft.shipMove, v => draft.shipMove = v, "ein offenes Schiff pro Zug"),
-          chk("Pirat", () => draft.pirate, v => draft.pirate = v, "nur mit Schiffen – sperrt Meerfelder und kapert Karten"),
-          num("Bonus für neue Inseln", () => draft.islandBonus, v => draft.islandBonus = v, 0, 5, "Siegpunkte für die erste Siedlung auf jeder fremden Insel"),
-          num("Schiffe je Spieler", () => draft.pieces.ship, v => draft.pieces.ship = v, 0, 60)),
-        sec("Ablauf & Hausregeln",
-          sel("Sonder-Bauphase", () => draft.specialBuild, v => draft.specialBuild = v, [["auto", "ab 5 Spielern (Original)"], ["on", "immer"], ["off", "nie"]], "nach jedem Zug dürfen alle anderen bauen"),
-          sel("Abstandsregel", () => draft.distanceRule, v => draft.distanceRule = v, [["normal", "an (Original)"], ["off", "aus – Siedlungen dürfen nebeneinander"]], "zwischen zwei Siedlungen müssen 2 Kanten liegen"),
-          num("Straße kapern mit … Rittern", () => draft.roadCapture, v => draft.roadCapture = v, 0, 10, "0 = aus · Ritterkarten ausspielen, fremde Straße an deinem Netz übernehmen")),
-        sec("Figuren je Spieler",
-          num("Straßen", () => draft.pieces.road, v => draft.pieces.road = v, 2, 60),
-          num("Siedlungen", () => draft.pieces.settlement, v => draft.pieces.settlement = v, 2, 20),
-          num("Städte", () => draft.pieces.city, v => draft.pieces.city = v, 0, 20)),
-        h("section", { class: "is-card is-rsec wide" }, h("h3", { class: "is-card-h" }, "Baukosten"), costTable)),
+        h("div", { class: "is-row" }, btn("Original-Werte", () => { rec.last.rulesId = "custom"; rec.last.rules = E.normalizeRules({}); rec.last.bot = {}; show(rulesEditor); }))),
+      splitNote(h),
+      h("div", { class: "is-rgrid" }, ruleSections(K)),
       h("div", { class: "is-card is-rfoot" },
         h("label", { class: "is-inline" }, "Name ", h("input", { class: "is-input", value: name, maxlength: "30", oninput: e => { name = e.target.value; } })),
         h("div", { class: "is-row is-wrap" },
@@ -372,18 +378,14 @@ export function mount(root, ctx) {
             if (!confirm("Regelwerk „" + editing.name + "“ löschen?")) return;
             rec.rulesets = rec.rulesets.filter(x => x !== editing); c.rulesId = "original"; persist(); show(lobby);
           }) : null,
-          btn("Nur für dieses Mal", () => { c.rulesId = "custom"; c.rules = E.normalizeRules(draft); persist(); show(lobby); }),
-          editing ? btn("Änderungen speichern", () => { editing.name = name.trim() || editing.name; editing.rules = E.normalizeRules(draft); editing.t = Date.now(); persist(); show(lobby); }, "btn") : null,
+          btn("Nur für dieses Mal", () => { const o = out(); c.rulesId = "custom"; c.rules = o.rules; c.bot = o.bot; persist(); show(lobby); }),
+          editing ? btn("Änderungen speichern", () => { const o = out(); editing.name = name.trim() || editing.name; editing.rules = o.rules; editing.bot = o.bot; editing.t = Date.now(); persist(); show(lobby); }, "btn") : null,
           btn(editing ? "Als neues speichern" : "Speichern", () => {
-            const id = uid();
-            rec.rulesets.push({ id, name: name.trim() || "Meine Regeln", rules: E.normalizeRules(draft), t: Date.now() });
+            const id = uid(), o = out();
+            rec.rulesets.push({ id, name: name.trim() || "Meine Regeln", rules: o.rules, bot: o.bot, t: Date.now() });
             c.rulesId = "saved:" + id; persist(); show(lobby);
           }, editing ? "btn ghost" : "btn"))));
     wrap.appendChild(el);
-  }
-  function rulesEditorFrom(draft) {
-    rec.last.rulesId = "custom"; rec.last.rules = E.normalizeRules(draft);
-    rulesEditor();
   }
 
   // ===================================================================
@@ -656,7 +658,7 @@ export function mount(root, ctx) {
     // ---------- Ziele für Klicks ----------
     function targets() {
       if (!isHumanTurn()) return null;
-      const p = G.players[me()], R = G.rules;
+      const p = G.players[me()], R = E.rulesOf(G, me());
       switch (G.phase) {
         case "setup": return G.setup.need === "settlement" ? { verts: E.settlementSpots(G, me(), true) } : { edges: E.roadSpots(G, me()) };
         case "robber": return { hexes: R.robber ? E.robberSpots(G) : [], seas: E.pirateSpots(G), ghost: robberPick ? (robberPick.kind === "sea" ? { pirate: robberPick.i } : { hex: robberPick.i }) : null };
@@ -770,7 +772,7 @@ export function mount(root, ctx) {
     }
     // Sonder-Bauphase überspringen, wenn du dir gar nichts leisten kannst
     function canBuildSpecial(pi) {
-      const p = G.players[pi], R = G.rules, left = E.piecesLeft(G, pi);
+      const p = G.players[pi], R = E.rulesOf(G, pi), left = E.piecesLeft(G, pi);
       return !!((E.canAfford(p, R.costs.road) && left.road > 0 && E.roadSpots(G, pi).length)
         || (R.ships && E.canAfford(p, R.costs.ship) && E.shipSpots(G, pi).length)
         || (E.canAfford(p, R.costs.settlement) && E.settlementSpots(G, pi, false).length)
@@ -992,7 +994,7 @@ export function mount(root, ctx) {
               h("span", { title: "Längste eigene Handelsstraße" }, "🛣 " + ((G.roadLens && G.roadLens[i]) || 0)),
               R.ships ? h("span", { title: "Schiffe" }, "⛵ " + c2.ships) : null,
               h("span", { title: "Siedlungen / Städte" }, "🏠 " + c2.settlements + "/" + c2.cities))),
-          h("div", { class: "is-vp", title: "Siegpunkte (von " + R.vpToWin + ")" }, String(vis), i === v && hid ? h("small", null, "+" + hid) : null)));
+          h("div", { class: "is-vp", title: "Siegpunkte (von " + E.rulesOf(G, i).vpToWin + ")" }, String(vis), i === v && hid ? h("small", null, "+" + hid) : null)));
       });
       // Hand
       handEl.textContent = "";
@@ -1030,7 +1032,7 @@ export function mount(root, ctx) {
     }
     function die(n) { return h("span", { class: "is-die" }, Array.from({ length: 9 }, (_, i) => h("i", { class: PIP[n].includes(i) ? "on" : "" }))); }
     function phaseText() {
-      const cur = G.players[me()], hum = !cur.bot, R = G.rules;
+      const cur = G.players[me()], hum = !cur.bot, R = E.rulesOf(G, me());
       switch (G.phase) {
         case "setup": {
           const second = G.setup.step >= G.players.length;
@@ -1165,7 +1167,7 @@ export function mount(root, ctx) {
       modalKey = key;
       modalEl.textContent = "";
       modalEl.hidden = !key;
-      if (key) { const box = h("div", { class: "is-mbox" }); modalEl.appendChild(box); build(box); }
+      if (key) { const box = h("div", { class: "is-mbox" + (key === "rules" ? " rk-wide" : "") }); modalEl.appendChild(box); build(box); }
     }
     const mHead = (box, title, sub) => put(box, h("h3", { class: "is-mh" }, title), sub ? h("div", { class: "is-muted" }, sub) : null);
     const closeBtn = () => btn("Schließen", closeUser);
@@ -1303,7 +1305,7 @@ export function mount(root, ctx) {
       put(box, h("div", { class: "is-row is-end" }, closeBtn()));
     }
     function costsModal(box) {
-      const R = G.rules;
+      const R = E.rulesOf(G, me());
       mHead(box, "Baukosten");
       put(box, h("div", { class: "is-col" }, Object.keys(R.costs).filter(k => (k !== "dev" || R.devCards) && (k !== "ship" || R.ships)).map(k => h("div", { class: "is-costline" }, h("b", null, E.BUILD_NAME[k]), costRow(R.costs[k]),
         h("span", { class: "is-muted is-small" }, k === "settlement" ? "1 Punkt" : k === "city" ? "2 Punkte" : k === "dev" ? "zufällige Karte" : k === "ship" ? "fährt übers Meer" : "")))),
@@ -1311,8 +1313,19 @@ export function mount(root, ctx) {
         h("div", { class: "is-row is-end" }, closeBtn()));
     }
     function rulesModal(box) {
-      mHead(box, "Regeln dieses Spiels");
-      put(box, h("ul", { class: "is-rlist" }, rulesSummary(G.rules).map(t => h("li", null, t))), h("div", { class: "is-row is-end" }, closeBtn()));
+      const draft = clone(G.rules), bot = clone(G.botOver || {});
+      const K = ruleKit(h, { draft, bot, split: E.SPLIT_RULES, locked: E.SETUP_RULES });
+      mHead(box, "⚙︎ Regeln ändern", "Änderungen gelten sofort, nur für dieses Spiel.");
+      put(box, h("div", { class: "rk-modal-body" },
+          h("div", { class: "is-tags" }, rulesSummary(G.rules, G.botOver).map(t => h("span", { class: "is-tag" }, t))),
+          splitNote(h, true),
+          h("div", { class: "is-rgrid" }, ruleSections(K))),
+        h("div", { class: "is-row is-end is-wrap" }, closeBtn(),
+          btn("Übernehmen", () => {
+            const ch = E.changeRules(G, draft, tidyBot(draft, bot));
+            closeUser();
+            if (ch.length) { toast("Regeln geändert – gilt ab sofort."); audio.play("bell"); after(); }
+          }, "btn")));
     }
     function overModal(box) {
       const w = G.players[G.winner];

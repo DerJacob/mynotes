@@ -6,7 +6,7 @@
 // Spielstände liegen verschlüsselt im Drive (Datei „mynotes-games.enc“, nur die Web-App schreibt sie),
 // nicht im Browser. Im Demo-Modus bleiben sie nur im Arbeitsspeicher.
 // =====================================================================
-import { GAMES, CATEGORIES } from "./registry.js?v=29";
+import { GAMES, CATEGORIES } from "./registry.js?v=30";
 
 const FORMAT = "mynotes-games";
 let api = null;      // Schnittstelle zur App (kommt bei jedem render() neu)
@@ -114,7 +114,7 @@ function ensureCss() {
   cssDone = true;
   const link = document.createElement("link");
   link.rel = "stylesheet";
-  link.href = new URL("./games.css?v=26", import.meta.url).href;
+  link.href = new URL("./games.css?v=27", import.meta.url).href;
   document.head.appendChild(link);
 }
 

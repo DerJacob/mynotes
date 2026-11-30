@@ -5,10 +5,11 @@
 // Spielstand (verschlüsselt im Drive über ctx.save):
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke), last (Einstellungen) }
 // =====================================================================
-import * as E from "./zug-engine.js?v=4";
+import * as E from "./zug-engine.js?v=5";
 import * as D from "./zug-draw.js?v=4";
 import { CARD_COLORS, COLOR_NAME, COLOR_HEX } from "./zug-maps.js?v=3";
 import { createAudio } from "./insel-audio.js?v=4";
+import { ruleKit, splitNote, botTag, tidyBot } from "./rules-edit.js?v=1";
 
 const BOT_NAMES = ["Anna", "Bruno", "Clara", "Doris", "Emil", "Frieda"];
 const SPEED = { fast: 320, normal: 850, slow: 1500 };
@@ -107,8 +108,15 @@ export function mount(root, ctx) {
     const p = E.RULE_PRESETS.find(x => x.id === c.rulesId) || E.RULE_PRESETS[0];
     return E.mapRules(c.map, p.rules);
   }
+  /** Abweichungen für Bots im gewählten Regelwerk */
+  function currentBot() {
+    const c = rec.last;
+    if (c.rulesId === "custom" && (c.rulesMap || "europa") === c.map) return clone(c.bot || {});
+    if (c.rulesId && c.rulesId.startsWith("saved:")) { const s = mapSets().find(x => "saved:" + x.id === c.rulesId); if (s) return clone(s.bot || {}); }
+    return {};
+  }
   const has = (M, f) => M.routes.some(f);
-  function rulesSummary(R, M = MAPC) {
+  function rulesSummary(R, M = MAPC, bot) {
     const D0 = E.mapRules(M.id), out = [];
     out.push(R.trains + " Waggons");
     if (R.stations || D0.stations) out.push(R.stations ? plural(R.stations, "Bahnhof", "Bahnhöfe") + " (übrig je " + R.stationPts + " P.)" : "ohne Bahnhöfe");
@@ -131,6 +139,7 @@ export function mount(root, ctx) {
     if (R.drawTickets !== D0.drawTickets || R.keepTickets !== D0.keepTickets) out.push("Ziele ziehen: " + R.drawTickets + ", behalte ≥ " + R.keepTickets);
     if (M.countries && Object.keys(M.countries).length) out.push("Länder-Ziele");
     if ([1, 2, 3, 4, 5, 6, 7, 8].some(n => R.routePts[n] !== D0.routePts[n])) out.push("eigene Streckenpunkte");
+    const bt = botTag(bot); if (bt) out.push(bt);
     return out;
   }
 
@@ -195,7 +204,7 @@ export function mount(root, ctx) {
       rulesInfo.textContent = "";
       const p = E.RULE_PRESETS.find(x => x.id === c.rulesId);
       if (p) rulesInfo.appendChild(h("div", { class: "is-muted" }, p.id === "original" ? "Die Original-Regeln der Karte " + MAPC.name + "." : p.desc));
-      rulesInfo.appendChild(h("div", { class: "is-tags" }, rulesSummary(currentRules()).map(t => h("span", { class: "is-tag" }, t))));
+      rulesInfo.appendChild(h("div", { class: "is-tags" }, rulesSummary(currentRules(), MAPC, currentBot()).map(t => h("span", { class: "is-tag" }, t))));
       matBox.textContent = ""; matBox.appendChild(material(currentRules()));
       howBox.textContent = ""; howBox.appendChild(howTo(currentRules()));
     };
@@ -311,7 +320,7 @@ export function mount(root, ctx) {
     if (rec.saved && rec.saved.phase !== "over" && !confirm("Dein gespeichertes Spiel wird dabei ersetzt. Trotzdem ein neues Spiel starten?")) return;
     const R = currentRules();
     const players = c.seats.map((s, i) => ({ name: (s.name || "").trim() || (s.type === "bot" ? BOT_NAMES[i] : "Spieler " + (i + 1)), color: E.PLAYER_COLORS[s.color].c, bot: s.type === "bot", level: s.level }));
-    G = E.newGame({ rules: R, players, map: c.map, start: c.startMode === "first" ? 0 : null });
+    G = E.newGame({ rules: R, bot: currentBot(), players, map: c.map, start: c.startMode === "first" ? 0 : null });
     rec.saved = G; persist();
     show(gameScreen);
   }
@@ -319,78 +328,78 @@ export function mount(root, ctx) {
   // ===================================================================
   // Regel-Editor
   // ===================================================================
+  /** Abschnitte des Regel-Editors (Lobby und im Spiel); M = Karte */
+  function ruleSections(K, draft, M) {
+    const { num, chk, sel, sec, custom } = K;
+    const ptsGrid = (get, set, dis) => h("div", { class: "zg-ptsgrid" }, [1, 2, 3, 4, 5, 6, 7, 8].map(n => h("label", { class: "zg-ptsf" },
+      h("span", null, n + (n === 1 ? " Waggon" : " Waggons")),
+      h("input", { class: "is-input is-num", type: "number", min: "0", max: "60", value: String(get()[n]), disabled: dis, onchange: e => { const v = Math.max(0, Math.min(60, Math.round(+e.target.value || 0))); e.target.value = v; set({ ...get(), [n]: v }); } }))));
+    const ptsField = custom("Punkte je Streckenlänge", "routePts", ptsGrid);
+    const setPts = f => { draft.routePts = Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8].map(n => [n, f(n)])); ptsField.redraw(); };
+    return [
+      sec("Waggons & Bahnhöfe",
+        num("Waggons je Spieler", "trains", 10, 80),
+        num("Bahnhöfe je Spieler", "stations", 0, 6, "0 = ohne Bahnhöfe"),
+        num("Punkte je übrigem Bahnhof", "stationPts", 0, 20),
+        num("Schlussrunde ab", "endTrains", 0, 10, "höchstens so viele Waggons übrig")),
+      sec("Wagenkarten",
+        num("Startkarten", "startCards", 0, 10),
+        num("Karten je Farbe", "colorCards", 4, 30),
+        num("Loks im Stapel", "locoCards", 0, 40),
+        num("Offene Karten", "faceUp", 3, 7),
+        chk("Offene Lok zählt wie zwei Karten", "locoFaceTwo"),
+        chk("Drei offene Loks: Auslage neu", "threeLocos")),
+      sec("Ziele",
+        num("Lange Ziele beim Start", "startLong", 0, 3),
+        num("Normale Ziele beim Start", "startShort", 0, 8),
+        num("Beim Start mindestens behalten", "startKeep", 0, 11),
+        num("Neue Ziele ziehen", "drawTickets", 1, 6, "Karten je Zug"),
+        num("Davon mindestens behalten", "keepTickets", 1, 6),
+        sel("Lange Ziele", "ticketSet", [["all", "mit langen Zielen"], ["short", "ohne lange Ziele"]]),
+        chk("Kurz und lang frei mischen", "ticketMix", "Mischung beim Ziehen ansagen, beide Stapel bleiben im Spiel"),
+        num(M.id === "europa" ? "Europa-Express" : "Längste Strecke", "longest", 0, 50, "Punkte für die längste Strecke")),
+      sec("Strecken",
+        chk("Tunnel mit Risiko", "tunnels", "Karten aufdecken, evtl. nachzahlen"),
+        num("Aufgedeckte Karten am Tunnel", "tunnelReveal", 1, 5),
+        chk("Fähren brauchen Loks", "ferries"),
+        sel("Loks als Joker", "locoUse", [["all", "überall"], ["tunnels", "nur für Tunnel"], ["tunnelsFerries", "nur für Tunnel und Fähren"]]),
+        num("Alle Gleise einer Mehrfachstrecke ab", "doubleMin", 2, 6, "Spielern")),
+      sec("Boni",
+        num("Globetrotter", "globetrotter", 0, 50, "Punkte für die meisten erfüllten Ziele (0 = aus)"),
+        chk("Große Rundreise", "grandTour", "zwei getrennte Wege je Ziel: 5–40 Punkte"),
+        sel("Zurückgegebene Startziele", "startReturn", [["bottom", "unter den Stapel"], ["box", "aus dem Spiel"]]),
+        M.pax ? chk("Fahrgäste", "passengers", "aus beiden Städten je einen nehmen, Mehrheiten werten") : null,
+        M.pax ? num("Fahrgäste: meiste", "paxFirst", 0, 60, "Punkte je Farbe") : null,
+        M.pax ? num("Fahrgäste: zweitmeiste", "paxSecond", 0, 60, "Punkte je Farbe") : null),
+      h("section", { class: "is-card is-rsec wide" }, h("h3", { class: "is-card-h" }, "Punkte je Streckenlänge"), ptsField,
+        K.isLocked("routePts") ? null : h("div", { class: "is-row is-wrap" },
+          btn("Original", () => setPts(n => E.mapRules(M.id).routePts[n]), "btn subtle sm"),
+          btn("Linear (1 je Waggon)", () => setPts(n => n), "btn subtle sm"),
+          btn("Lange Strecken stärker", () => setPts(n => Math.round(n * n / 2 + 0.5)), "btn subtle sm")))
+    ];
+  }
   function rulesEditor() {
     const c = rec.last;
-    const draft = clone(currentRules());
+    const draft = clone(currentRules()), bot = currentBot();
     const editing = c.rulesId.startsWith("saved:") ? mapSets().find(x => "saved:" + x.id === c.rulesId) : null;
     let name = editing ? editing.name : "Meine Regeln";
-    const num = (label, key, min, max, hint) => h("label", { class: "is-field" },
-      h("span", null, label, hint ? h("small", null, hint) : null),
-      h("input", { class: "is-input is-num", type: "number", min: String(min), max: String(max), value: String(draft[key]), onchange: e => { const v = Math.max(min, Math.min(max, Math.round(+e.target.value || 0))); draft[key] = v; e.target.value = v; } }));
-    const chk = (label, key, hint) => h("label", { class: "is-field is-check" },
-      h("input", { type: "checkbox", checked: !!draft[key], onchange: e => { draft[key] = e.target.checked; } }), h("span", null, label, hint ? h("small", null, hint) : null));
-    const sel = (label, key, opts, hint) => h("label", { class: "is-field" }, h("span", null, label, hint ? h("small", null, hint) : null),
-      h("select", { class: "is-input", onchange: e => { draft[key] = e.target.value; } }, opts.map(([v, t]) => h("option", { value: v, selected: draft[key] === v }, t))));
-    const sec = (title, ...kids) => h("section", { class: "is-card is-rsec" }, h("h3", { class: "is-card-h" }, title), h("div", { class: "is-fields" }, ...kids));
-    const ptsGrid = h("div", { class: "zg-ptsgrid" }, [1, 2, 3, 4, 5, 6, 7, 8].map(n => h("label", { class: "zg-ptsf" },
-      h("span", null, n + (n === 1 ? " Waggon" : " Waggons")),
-      h("input", { class: "is-input is-num", type: "number", min: "0", max: "60", value: String(draft.routePts[n]), onchange: e => { const v = Math.max(0, Math.min(60, Math.round(+e.target.value || 0))); draft.routePts[n] = v; e.target.value = v; } }))));
+    const K = ruleKit(h, { draft, bot, split: E.SPLIT_RULES });
+    const out = () => { const r = E.normalizeRules(draft); return { rules: r, bot: tidyBot(r, bot) }; };
     const el = h("div", { class: "is-redit" },
       h("div", { class: "is-head" }, btn("← Zurück", () => show(lobby)), h("div", { class: "is-title sm" }, "Regeln anpassen · " + MAPC.name)),
-      h("div", { class: "is-rgrid" },
-        sec("Waggons & Bahnhöfe",
-          num("Waggons je Spieler", "trains", 10, 80),
-          num("Bahnhöfe je Spieler", "stations", 0, 6, "0 = ohne Bahnhöfe"),
-          num("Punkte je übrigem Bahnhof", "stationPts", 0, 20),
-          num("Schlussrunde ab", "endTrains", 0, 10, "höchstens so viele Waggons übrig")),
-        sec("Wagenkarten",
-          num("Startkarten", "startCards", 0, 10),
-          num("Karten je Farbe", "colorCards", 4, 30),
-          num("Loks im Stapel", "locoCards", 0, 40),
-          num("Offene Karten", "faceUp", 3, 7),
-          chk("Offene Lok zählt wie zwei Karten", "locoFaceTwo"),
-          chk("Drei offene Loks: Auslage neu", "threeLocos")),
-        sec("Ziele",
-          num("Lange Ziele beim Start", "startLong", 0, 3),
-          num("Normale Ziele beim Start", "startShort", 0, 8),
-          num("Beim Start mindestens behalten", "startKeep", 0, 11),
-          num("Neue Ziele ziehen", "drawTickets", 1, 6, "Karten je Zug"),
-          num("Davon mindestens behalten", "keepTickets", 1, 6),
-          sel("Lange Ziele", "ticketSet", [["all", "mit langen Zielen"], ["short", "ohne lange Ziele"]]),
-          chk("Kurz und lang frei mischen", "ticketMix", "Mischung beim Ziehen ansagen, beide Stapel bleiben im Spiel"),
-          num("Europa-Express", "longest", 0, 50, "Punkte für die längste Strecke")),
-        sec("Strecken",
-          chk("Tunnel mit Risiko", "tunnels", "Karten aufdecken, evtl. nachzahlen"),
-          num("Aufgedeckte Karten am Tunnel", "tunnelReveal", 1, 5),
-          chk("Fähren brauchen Loks", "ferries"),
-          sel("Loks als Joker", "locoUse", [["all", "überall"], ["tunnels", "nur für Tunnel"], ["tunnelsFerries", "nur für Tunnel und Fähren"]]),
-          num("Alle Gleise einer Mehrfachstrecke ab", "doubleMin", 2, 6, "Spielern")),
-        sec("Boni",
-          num("Globetrotter", "globetrotter", 0, 50, "Punkte für die meisten erfüllten Ziele (0 = aus)"),
-          chk("Große Rundreise", "grandTour", "zwei getrennte Wege je Ziel: 5–40 Punkte"),
-          sel("Zurückgegebene Startziele", "startReturn", [["bottom", "unter den Stapel"], ["box", "aus dem Spiel"]]),
-          MAPC.pax ? chk("Fahrgäste", "passengers", "aus beiden Städten je einen nehmen, Mehrheiten werten") : null,
-          MAPC.pax ? num("Fahrgäste: meiste", "paxFirst", 0, 60, "Punkte je Farbe") : null,
-          MAPC.pax ? num("Fahrgäste: zweitmeiste", "paxSecond", 0, 60, "Punkte je Farbe") : null),
-        h("section", { class: "is-card is-rsec wide" }, h("h3", { class: "is-card-h" }, "Punkte je Streckenlänge"), ptsGrid,
-          h("div", { class: "is-row is-wrap" },
-            btn("Original", () => { draft.routePts = clone(E.mapRules(c.map).routePts); rulesEditorRedraw(); }, "btn subtle sm"),
-            btn("Linear (1 je Waggon)", () => { for (let n = 1; n <= 8; n++) draft.routePts[n] = n; rulesEditorRedraw(); }, "btn subtle sm"),
-            btn("Lange Strecken stärker", () => { for (let n = 1; n <= 8; n++) draft.routePts[n] = Math.round(n * n / 2 + 0.5); rulesEditorRedraw(); }, "btn subtle sm")))),
+      splitNote(h),
+      h("div", { class: "is-rgrid" }, ruleSections(K, draft, MAPC)),
       h("div", { class: "is-card is-rfoot" },
         h("label", { class: "is-inline" }, "Name ", h("input", { class: "is-input", value: name, maxlength: "30", oninput: e => { name = e.target.value; } })),
         h("div", { class: "is-row is-wrap" },
           editing ? btn("Löschen", () => { if (!confirm("Regelwerk „" + editing.name + "“ löschen?")) return; rec.rulesets = rec.rulesets.filter(x => x !== editing); c.rulesId = "original"; persist(); show(lobby); }) : null,
-          btn("Nur für dieses Mal", () => { c.rulesId = "custom"; c.rules = E.normalizeRules(draft); c.rulesMap = c.map; persist(); show(lobby); }),
-          editing ? btn("Änderungen speichern", () => { editing.name = name.trim() || editing.name; editing.rules = E.normalizeRules(draft); editing.t = Date.now(); persist(); show(lobby); }, "btn") : null,
+          btn("Nur für dieses Mal", () => { const o = out(); c.rulesId = "custom"; c.rules = o.rules; c.bot = o.bot; c.rulesMap = c.map; persist(); show(lobby); }),
+          editing ? btn("Änderungen speichern", () => { const o = out(); editing.name = name.trim() || editing.name; editing.rules = o.rules; editing.bot = o.bot; editing.t = Date.now(); persist(); show(lobby); }, "btn") : null,
           btn(editing ? "Als neues speichern" : "Speichern", () => {
-            const id = uid();
-            rec.rulesets.push({ id, name: name.trim() || "Meine Regeln", map: c.map, rules: E.normalizeRules(draft), t: Date.now() });
+            const id = uid(), o = out();
+            rec.rulesets.push({ id, name: name.trim() || "Meine Regeln", map: c.map, rules: o.rules, bot: o.bot, t: Date.now() });
             c.rulesId = "saved:" + id; persist(); show(lobby);
           }, editing ? "btn ghost" : "btn"))));
-    function rulesEditorRedraw() {
-      ptsGrid.querySelectorAll("input").forEach((inp, i) => { inp.value = String(draft.routePts[i + 1]); });
-    }
     wrap.appendChild(el);
   }
 
@@ -613,7 +622,7 @@ export function mount(root, ctx) {
     function selectCity(id) {
       const P = G.players[G.cur];
       if (sel && sel.kind === "station" && sel.city === id) { if (payNow()) confirmSel(); return; }
-      if (!G.rules.stations || MAPC.cities[id].exit) { toast(cityInfo(id)); return; }
+      if (!E.rulesOf(G, who()).stations || MAPC.cities[id].exit) { toast(cityInfo(id)); return; }
       if (G.stationAt[id] != null) { toast("In " + cityN(id) + " steht schon ein Bahnhof (" + G.players[G.stationAt[id]].name + ")."); return; }
       if (P.stations <= 0) { toast("Du hast keine Bahnhöfe mehr."); return; }
       askTickets = false;
@@ -904,7 +913,7 @@ export function mount(root, ctx) {
       syncModal();
     }
     function phaseText() {
-      const A = G.players[who()], R = G.rules;
+      const A = G.players[who()], R = E.rulesOf(G, who());
       if (A.bot) return { setup: "wählt Ziele …", turn: "ist am Zug …", draw: "zieht Karten …", tickets: "wählt Ziele …", tunnel: "überlegt am Tunnel …", pax: "wählt Fahrgäste …" }[G.phase] || "";
       switch (G.phase) {
         case "setup": return G.needMix ? "sag an, wie viele lange Ziele du ziehst" : "wähle deine Ziele (mindestens " + Math.min(R.startKeep, G.offer.length) + ")";
@@ -918,8 +927,9 @@ export function mount(root, ctx) {
     }
     function renderPlayers() {
       playersEl.textContent = "";
-      const v = shown(), R = G.rules;
+      const v = shown();
       G.players.forEach((p, i) => {
+        const R = E.rulesOf(G, i);
         const proj = i === v && G.phase !== "setup" ? E.projected(G, i) : null;
         const stats = h("div", { class: "is-pl-stats zg-stats" },
           h("span", { title: "Waggons übrig" }, "🚃 " + p.trains),
@@ -946,7 +956,7 @@ export function mount(root, ctx) {
     function renderMarket() {
       marketEl.textContent = "";
       if (G.phase === "over") return;
-      const can = canDraw(), R = G.rules;
+      const can = canDraw(), R = E.rulesOf(G, G.cur);
       const row = h("div", { class: "zg-face" });
       G.face.forEach((c, i) => {
         const blocked = c === "loco" && R.locoFaceTwo && G.phase === "draw";
@@ -996,7 +1006,7 @@ export function mount(root, ctx) {
       }
       if (needHandover()) { put(actionsEl, h("div", { class: "is-wait" }, "Gerät an " + G.players[viewer()].name + " weitergeben …")); return; }
       if (!humanTurn()) { actionsEl.appendChild(h("div", { class: "is-wait" }, h("span", { class: "spinner" }), " Warte auf " + G.players[who()].name + " …")); return; }
-      const R = G.rules, P = G.players[G.cur];
+      const R = E.rulesOf(G, G.cur), P = G.players[G.cur];
       const box = h("div", { class: "is-hand zg-act" });
       if (G.phase === "turn" && sel && sel.kind === "route") {
         const r = MAPC.routeById[sel.id];
@@ -1078,7 +1088,7 @@ export function mount(root, ctx) {
     }
     // Ziele wählen / Tunnel – als Leiste unten auf der Karte, damit die Karte sichtbar bleibt
     function keepTickets() {
-      const R = G.rules, min = Math.min(G.phase === "setup" ? R.startKeep : R.keepTickets, G.offer.length);
+      const R = E.rulesOf(G, who()), min = Math.min(G.phase === "setup" ? R.startKeep : R.keepTickets, G.offer.length);
       if (pick.size < min) { toast("Behalte mindestens " + plural(min, "Ziel", "Ziele") + "."); audio.play("error"); return; }
       humanAct({ type: "keep", ids: [...pick] });
     }
@@ -1162,7 +1172,7 @@ export function mount(root, ctx) {
       if (key === modalKey) { if (!key && !modalEl.hidden) { modalEl.hidden = true; modalEl.textContent = ""; } return; }
       modalKey = key;
       modalEl.textContent = ""; modalEl.hidden = !key;
-      if (key) { const box = h("div", { class: "is-mbox" }); modalEl.appendChild(box); build(box); }
+      if (key) { const box = h("div", { class: "is-mbox" + (key === "rules" ? " rk-wide" : "") }); modalEl.appendChild(box); build(box); }
       renderSheet();
     }
     const mHead = (box, title, sub) => put(box, h("h3", { class: "is-mh" }, title), sub ? h("div", { class: "is-muted" }, sub) : null);
@@ -1183,12 +1193,24 @@ export function mount(root, ctx) {
         h("div", { class: "is-row is-end" }, closeBtn()));
     }
     function rulesModal(box) {
-      mHead(box, "Regeln dieses Spiels");
-      put(box, h("ul", { class: "is-rlist" }, rulesSummary(G.rules).map(t => h("li", null, t))), howTo(G.rules), h("div", { class: "is-row is-end" }, closeBtn()));
+      const draft = clone(G.rules), bot = clone(G.botOver || {});
+      const K = ruleKit(h, { draft, bot, split: E.SPLIT_RULES, locked: E.SETUP_RULES });
+      mHead(box, "⚙︎ Regeln ändern", "Änderungen gelten sofort, nur für dieses Spiel.");
+      put(box, h("div", { class: "rk-modal-body" },
+          h("div", { class: "is-tags" }, rulesSummary(G.rules, MAPC, G.botOver).map(t => h("span", { class: "is-tag" }, t))),
+          splitNote(h, true),
+          h("div", { class: "is-rgrid" }, ruleSections(K, draft, MAPC)),
+          howTo(G.rules)),
+        h("div", { class: "is-row is-end is-wrap" }, closeBtn(),
+          btn("Übernehmen", () => {
+            const ch = E.changeRules(G, draft, tidyBot(draft, bot));
+            closeUser();
+            if (ch.length) { toast("Regeln geändert – gilt ab sofort."); audio.play("bell"); after(); }
+          }, "btn")));
     }
     function overModal(box) {
       const order = G.players.map((p, i) => ({ p, i })).sort((a, b) => b.p.score - a.p.score);
-      const w = G.players[G.winners[0]], R = G.rules;
+      const w = G.players[G.winners[0]], RB = G.botRules || G.rules, R = { ...G.rules, stations: G.rules.stations || RB.stations, longest: G.rules.longest || RB.longest, globetrotter: G.rules.globetrotter || RB.globetrotter };
       mHead(box, "🏆 " + G.winners.map(i => G.players[i].name).join(" & ") + (G.winners.length > 1 ? " gewinnen!" : " gewinnt!"), w.bot ? "Diesmal war ein Bot vorne." : "Glückwunsch – " + w.score + " Punkte!");
       const f = p => p.final || { routes: p.score, plus: 0, minus: 0, express: 0, stations: 0, globe: 0, tour: 0, longest: 0, done: [], val: [] };
       put(box,

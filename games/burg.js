@@ -5,9 +5,10 @@
 // Spielstand (verschlüsselt im Drive über ctx.save):
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke inkl. Stapel), last (Einstellungen) }
 // =====================================================================
-import * as E from "./burg-engine.js?v=2";
-import { drawBoard, tileImage, pumpTiles, toScreen, toWorld, fitCam, meeple as drawMeeple, magicFigure } from "./burg-draw.js?v=4";
+import * as E from "./burg-engine.js?v=3";
+import { drawBoard, tileImage, pumpTiles, toScreen, toWorld, fitCam, meeple as drawMeeple, magicFigure } from "./burg-draw.js?v=5";
 import { createAudio } from "./insel-audio.js?v=3";
+import { ruleKit, splitNote, botTag, tidyBot } from "./rules-edit.js?v=1";
 
 const BOT_NAMES = ["Anna", "Bruno", "Clara", "Doris", "Emil", "Frieda", "Gustav"];
 const SPEED = { fast: 220, normal: 650, slow: 1200 };
@@ -91,8 +92,15 @@ export function mount(root, ctx) {
     const p = E.RULE_PRESETS.find(x => x.id === c.rulesId) || E.RULE_PRESETS[0];
     return E.normalizeRules(p.rules);
   }
+  /** Abweichungen für Bots im gewählten Regelwerk */
+  function currentBot() {
+    const c = rec.last;
+    if (c.rulesId === "custom") return clone(c.bot || {});
+    if (c.rulesId && c.rulesId.startsWith("saved:")) { const s = rec.rulesets.find(x => "saved:" + x.id === c.rulesId); if (s) return clone(s.bot || {}); }
+    return {};
+  }
   const activeExt = R => E.EXPANSIONS.filter(x => R.ext[x.id]);
-  function rulesSummary(R) {
+  function rulesSummary(R, bot) {
     const D = E.normalizeRules({}), out = [];
     out.push(E.deckSize(R) + 1 + " Plättchen");
     out.push(R.meeples + " Gefolgsleute");
@@ -109,6 +117,7 @@ export function mount(root, ctx) {
     if (!R.ext.river && R.startTile !== E.START_TILE) out.push("Start: " + E.TILES[R.startTile].name);
     if (R.ext.inns && (R.innTile !== D.innTile || R.cathTile !== D.cathTile || R.bigWeight !== D.bigWeight)) out.push("Wirtshaus " + R.innTile + ", Kathedrale " + R.cathTile + ", Großer zählt " + R.bigWeight);
     if (R.ext.traders && (!R.builder || !R.pigs)) out.push((R.builder ? "" : "ohne Baumeister ") + (R.pigs ? "" : "ohne Schweine"));
+    const bt = botTag(bot); if (bt) out.push(bt);
     return out;
   }
 
@@ -171,7 +180,7 @@ export function mount(root, ctx) {
       rulesInfo.textContent = "";
       const p = E.RULE_PRESETS.find(x => x.id === c.rulesId);
       if (p) rulesInfo.appendChild(h("div", { class: "is-muted" }, p.desc));
-      rulesInfo.appendChild(h("div", { class: "is-tags" }, rulesSummary(currentRules()).map(t => h("span", { class: "is-tag" }, t))));
+      rulesInfo.appendChild(h("div", { class: "is-tags" }, rulesSummary(currentRules(), currentBot()).map(t => h("span", { class: "is-tag" }, t))));
       drawStrip();
       howBox.textContent = ""; howBox.appendChild(howTo(currentRules()));
     };
@@ -279,7 +288,7 @@ export function mount(root, ctx) {
     const R = currentRules();
     if (E.deckSize(R) < c.seats.length) { ctx.toast("Der Stapel ist zu klein."); return; }
     const players = c.seats.map((s, i) => ({ name: (s.name || "").trim() || (s.type === "bot" ? BOT_NAMES[i] : "Spieler " + (i + 1)), color: E.COLORS[s.color].c, bot: s.type === "bot", level: s.level }));
-    G = E.newGame({ rules: R, players, start: c.startMode === "first" ? 0 : null });
+    G = E.newGame({ rules: R, bot: currentBot(), players, start: c.startMode === "first" ? 0 : null });
     rec.saved = G; persist();
     show(gameScreen);
   }
@@ -287,37 +296,61 @@ export function mount(root, ctx) {
   // ===================================================================
   // Regel-, Erweiterungs- und Stapel-Editor
   // ===================================================================
+  /** Einstellungen der Erweiterungen (nur aktive) */
+  function extParamFields(K) {
+    const { num, chk } = K;
+    return {
+      abbot: () => [num("Fertiger Garten", "garden", 0, 30, "Punkte")],
+      inns: () => [num("Wirtshaus: je Plättchen", "innTile", 0, 10, "fertige Straße"),
+        num("Kathedrale: je Plättchen", "cathTile", 0, 10, "fertige Stadt"),
+        num("Kathedrale: je Wappen", "cathPennant", 0, 10),
+        num("Großer Gefolgsmann zählt", "bigWeight", 1, 5, "für die Mehrheit"),
+        num("Große Gefolgsleute je Spieler", "bigCount", 0, 5)],
+      traders: () => [num("Mehrheit je Ware", "goodsPts", 0, 30, "Punkte am Ende"),
+        chk("Baumeister", "builder", "Doppelzug"), chk("Schweine", "pigs"),
+        num("Schwein: Bonus je Stadt", "pigBonus", 0, 10)],
+      flier: () => [num("Würfel bis", "flyMax", 1, 6, "Flugweite 1 …")],
+      messages: () => [num("Statt Depesche", "msgPts", 0, 10, "Punkte")],
+      gold: () => [num("Barren je Stufe", "goldStep", 1, 10, "alle so viele Barren +1 Punkt je Barren")],
+      mage: () => [num("Magier: + je Plättchen", "mageBonus", 0, 10)],
+      robbers: () => [num("Räuber am Ende", "robberEnd", 0, 10, "Punkte")]
+    };
+  }
+  /** Grundregeln (Lobby und im Spiel) */
+  function baseSections(K) {
+    const { num, chk, sel, sec } = K;
+    return [
+      sec("Ablauf",
+        num("Gefolgsleute je Spieler", "meeples", 1, 20),
+        num("Plättchen auf der Hand", "handSize", 1, 5, "1 = Original; mehr = du wählst aus"),
+        num("Spielende bei Punkten", "endScore", 0, 999, "0 = wenn alle Plättchen liegen"),
+        sel("Plättchen passt nirgends", "unplaceable", [["discard", "aus dem Spiel nehmen"], ["back", "zurück in den Stapel"]])),
+      sec("Städte",
+        num("Punkte je Plättchen", "cityTile", 0, 10, "fertige Stadt"),
+        num("Punkte je Wappen", "cityPennant", 0, 10, "fertige Stadt"),
+        num("Unfertig: je Plättchen", "cityIncTile", 0, 10, "Schlusswertung"),
+        num("Unfertig: je Wappen", "cityIncPennant", 0, 10, "Schlusswertung"),
+        chk("Zweier-Städte zählen halb", "smallCity", "alte Regel: Stadt aus 2 Plättchen bringt 2 statt 4")),
+      sec("Straßen & Klöster",
+        num("Straße: je Plättchen", "roadTile", 0, 10, "fertige Straße"),
+        num("Straße unfertig: je Plättchen", "roadIncTile", 0, 10),
+        num("Kloster fertig", "monastery", 0, 30, "Punkte"),
+        chk("Unfertige Klöster zählen", "monasteryInc", "1 + je Nachbar")),
+      sec("Bauern",
+        chk("Bauern auf Wiesen", "farmers"),
+        num("Punkte je fertiger Stadt", "farmerCity", 0, 10))
+    ];
+  }
   function rulesEditor() {
     const c = rec.last;
-    const draft = clone(currentRules());
+    const draft = clone(currentRules()), bot = currentBot();
     const editing = c.rulesId.startsWith("saved:") ? rec.rulesets.find(x => "saved:" + x.id === c.rulesId) : null;
     let name = editing ? editing.name : "Meine Regeln";
-    const num = (label, get, set, min, max, hint) => h("label", { class: "is-field" },
-      h("span", null, label, hint ? h("small", null, hint) : null),
-      h("input", { class: "is-input is-num", type: "number", min: String(min), max: String(max), value: String(get()), onchange: e => { const v = Math.max(min, Math.min(max, Math.round(+e.target.value || 0))); set(v); e.target.value = v; drawTotal(); } }));
-    const chk = (label, get, set, hint) => h("label", { class: "is-field is-check" },
-      h("input", { type: "checkbox", checked: !!get(), onchange: e => set(e.target.checked) }), h("span", null, label, hint ? h("small", null, hint) : null));
-    const sel = (label, get, set, opts, hint) => h("label", { class: "is-field" }, h("span", null, label, hint ? h("small", null, hint) : null),
-      h("select", { class: "is-input", onchange: e => set(e.target.value) }, opts.map(([v, t]) => h("option", { value: v, selected: get() === v }, t))));
-    const sec = (title, ...kids) => h("section", { class: "is-card is-rsec" }, h("h3", { class: "is-card-h" }, title), h("div", { class: "is-fields" }, ...kids));
+    const K = ruleKit(h, { draft, bot, split: E.SPLIT_RULES, onChange: () => drawTotal() });
+    const extParams = extParamFields(K);
+    const out = () => { const r = E.normalizeRules(draft); return { rules: r, bot: tidyBot(r, bot) }; };
     // Erweiterungen
     const extEl = h("div", { class: "bw-exts" });
-    const extParams = {
-      abbot: () => [num("Fertiger Garten", () => draft.garden, v => draft.garden = v, 0, 30, "Punkte")],
-      inns: () => [num("Wirtshaus: je Plättchen", () => draft.innTile, v => draft.innTile = v, 0, 10, "fertige Straße"),
-        num("Kathedrale: je Plättchen", () => draft.cathTile, v => draft.cathTile = v, 0, 10, "fertige Stadt"),
-        num("Kathedrale: je Wappen", () => draft.cathPennant, v => draft.cathPennant = v, 0, 10),
-        num("Großer Gefolgsmann zählt", () => draft.bigWeight, v => draft.bigWeight = v, 1, 5, "für die Mehrheit"),
-        num("Große Gefolgsleute je Spieler", () => draft.bigCount, v => draft.bigCount = v, 0, 5)],
-      traders: () => [num("Mehrheit je Ware", () => draft.goodsPts, v => draft.goodsPts = v, 0, 30, "Punkte am Ende"),
-        chk("Baumeister", () => draft.builder, v => draft.builder = v, "Doppelzug"), chk("Schweine", () => draft.pigs, v => draft.pigs = v),
-        num("Schwein: Bonus je Stadt", () => draft.pigBonus, v => draft.pigBonus = v, 0, 10)],
-      flier: () => [num("Würfel bis", () => draft.flyMax, v => draft.flyMax = v, 1, 6, "Flugweite 1 …")],
-      messages: () => [num("Statt Depesche", () => draft.msgPts, v => draft.msgPts = v, 0, 10, "Punkte")],
-      gold: () => [num("Barren je Stufe", () => draft.goldStep, v => draft.goldStep = v, 1, 10, "alle so viele Barren +1 Punkt je Barren")],
-      mage: () => [num("Magier: + je Plättchen", () => draft.mageBonus, v => draft.mageBonus = v, 0, 10)],
-      robbers: () => [num("Räuber am Ende", () => draft.robberEnd, v => draft.robberEnd = v, 0, 10, "Punkte")]
-    };
     const drawExt = () => {
       extEl.textContent = "";
       for (const x of E.EXPANSIONS) {
@@ -376,41 +409,24 @@ export function mount(root, ctx) {
 
     const el = h("div", { class: "is-redit" },
       h("div", { class: "is-head" }, btn("← Zurück", () => show(lobby)), h("div", { class: "is-title sm" }, "Regeln, Erweiterungen & Stapel")),
+      splitNote(h),
       h("div", { class: "is-rgrid" },
         h("section", { class: "is-card is-rsec wide" },
           h("div", { class: "is-row is-between is-wrap" }, h("h3", { class: "is-card-h" }, "Erweiterungen der Big Box"), extBtns),
           extEl),
-        sec("Ablauf",
-          num("Gefolgsleute je Spieler", () => draft.meeples, v => draft.meeples = v, 1, 20),
-          num("Plättchen auf der Hand", () => draft.handSize, v => draft.handSize = v, 1, 5, "1 = Original; mehr = du wählst aus"),
-          num("Spielende bei Punkten", () => draft.endScore, v => draft.endScore = v, 0, 999, "0 = wenn alle Plättchen liegen"),
-          sel("Plättchen passt nirgends", () => draft.unplaceable, v => draft.unplaceable = v, [["discard", "aus dem Spiel nehmen"], ["back", "zurück in den Stapel"]])),
-        sec("Städte",
-          num("Punkte je Plättchen", () => draft.cityTile, v => draft.cityTile = v, 0, 10, "fertige Stadt"),
-          num("Punkte je Wappen", () => draft.cityPennant, v => draft.cityPennant = v, 0, 10, "fertige Stadt"),
-          num("Unfertig: je Plättchen", () => draft.cityIncTile, v => draft.cityIncTile = v, 0, 10, "Schlusswertung"),
-          num("Unfertig: je Wappen", () => draft.cityIncPennant, v => draft.cityIncPennant = v, 0, 10, "Schlusswertung"),
-          chk("Zweier-Städte zählen halb", () => draft.smallCity, v => draft.smallCity = v, "alte Regel: Stadt aus 2 Plättchen bringt 2 statt 4")),
-        sec("Straßen & Klöster",
-          num("Straße: je Plättchen", () => draft.roadTile, v => draft.roadTile = v, 0, 10, "fertige Straße"),
-          num("Straße unfertig: je Plättchen", () => draft.roadIncTile, v => draft.roadIncTile = v, 0, 10),
-          num("Kloster fertig", () => draft.monastery, v => draft.monastery = v, 0, 30, "Punkte"),
-          chk("Unfertige Klöster zählen", () => draft.monasteryInc, v => draft.monasteryInc = v, "1 + je Nachbar")),
-        sec("Bauern",
-          chk("Bauern auf Wiesen", () => draft.farmers, v => draft.farmers = v),
-          num("Punkte je fertiger Stadt", () => draft.farmerCity, v => draft.farmerCity = v, 0, 10)),
-        h("section", { class: "is-card is-rsec wide" },
+        ...baseSections(K),
+                h("section", { class: "is-card is-rsec wide" },
           h("div", { class: "is-row is-between is-wrap" }, h("h3", { class: "is-card-h" }, "Plättchen-Stapel"), h("span", { class: "is-muted" }, "zusammen ", total, " Plättchen (mit Startplättchen)")),
           deckBtns, deckGrid)),
       h("div", { class: "is-card is-rfoot" },
         h("label", { class: "is-inline" }, "Name ", h("input", { class: "is-input", value: name, maxlength: "30", oninput: e => { name = e.target.value; } })),
         h("div", { class: "is-row is-wrap" },
           editing ? btn("Löschen", () => { if (!confirm("Regelwerk „" + editing.name + "“ löschen?")) return; rec.rulesets = rec.rulesets.filter(x => x !== editing); c.rulesId = "original"; persist(); show(lobby); }) : null,
-          btn("Nur für dieses Mal", () => { c.rulesId = "custom"; c.rules = E.normalizeRules(draft); persist(); show(lobby); }),
-          editing ? btn("Änderungen speichern", () => { editing.name = name.trim() || editing.name; editing.rules = E.normalizeRules(draft); editing.t = Date.now(); persist(); show(lobby); }, "btn") : null,
+          btn("Nur für dieses Mal", () => { const o = out(); c.rulesId = "custom"; c.rules = o.rules; c.bot = o.bot; persist(); show(lobby); }),
+          editing ? btn("Änderungen speichern", () => { const o = out(); editing.name = name.trim() || editing.name; editing.rules = o.rules; editing.bot = o.bot; editing.t = Date.now(); persist(); show(lobby); }, "btn") : null,
           btn(editing ? "Als neues speichern" : "Speichern", () => {
-            const id = uid();
-            rec.rulesets.push({ id, name: name.trim() || "Meine Regeln", rules: E.normalizeRules(draft), t: Date.now() });
+            const id = uid(), o = out();
+            rec.rulesets.push({ id, name: name.trim() || "Meine Regeln", rules: o.rules, bot: o.bot, t: Date.now() });
             c.rulesId = "saved:" + id; persist(); show(lobby);
           }, editing ? "btn ghost" : "btn"))));
     wrap.appendChild(el);
@@ -951,7 +967,7 @@ export function mount(root, ctx) {
       const A = actorP(), T = tp();
       if (A.bot) {
         const id = handTile();
-        put(tileEl, hHead(A.name + " ist am Zug", phaseShort()), G.phase === "place" && id && G.rules.handSize === 1 ? h("div", { class: "bw-curtile" }, tileCanvas(id, 96, 0)) : null);
+        put(tileEl, hHead(A.name + " ist am Zug", phaseShort()), G.phase === "place" && id && E.rulesOf(G, G.cur).handSize === 1 ? h("div", { class: "bw-curtile" }, tileCanvas(id, 96, 0)) : null);
         return;
       }
       switch (G.phase) {
@@ -976,7 +992,7 @@ export function mount(root, ctx) {
           put(tileEl, hHead("Figur einsetzen?", A.meeples + " frei"),
             types.length > 1 ? h("div", { class: "bw-figs" }, types.map(t => h("button", { type: "button", class: "bw-fig" + (t === figType ? " on" : ""), onclick: () => { figType = t; pick = null; render(); } }, figIcon(t === "fly" ? "n" : t, A.color, 20), h("span", null, names[t])))) : null,
             hint(!types.length ? "Hier ist kein Platz frei." :
-              figType === "fly" ? "Klicke auf das Fluggerät: Der Gefolgsmann fliegt 1–" + G.rules.flyMax + " Plättchen weit in Pfeilrichtung." :
+              figType === "fly" ? "Klicke auf das Fluggerät: Der Gefolgsmann fliegt 1–" + E.rulesOf(G, G.cur).flyMax + " Plättchen weit in Pfeilrichtung." :
               figType === "builder" ? "Baumeister zu deinem Gefolgsmann: Verlängerst du später dieses Gebiet, machst du einen Doppelzug." :
               figType === "pig" ? "Schwein zu deinem Bauern: 4 statt 3 Punkte je fertiger Stadt." :
               figType === "abbot" ? "Der Abt darf auf Kloster oder Garten." :
@@ -990,7 +1006,7 @@ export function mount(root, ctx) {
           const forced = T.step === "magic2";
           put(tileEl, hHead(forced ? "Magier und Hexe im selben Gebiet!" : "🧙 Zauber", forced ? "eine Figur muss weg" : null),
             h("div", { class: "bw-figs" }, ["mage", "witch"].map(f => h("button", { type: "button", class: "bw-fig" + (f === magicFig ? " on" : ""), onclick: () => { magicFig = f; pick = null; render(); } }, figIcon(f, null, 22), h("span", null, f === "mage" ? "Magier" : "Hexe")))),
-            hint((magicFig === "mage" ? "Magier: +" + G.rules.mageBonus + " Punkt je Plättchen bei der Wertung." : "Hexe: halbiert die Wertung.") + " Wähle eine unfertige Straße oder Stadt (Punkte auf dem Brett)."));
+            hint((magicFig === "mage" ? "Magier: +" + E.rulesOf(G, G.cur).mageBonus + " Punkt je Plättchen bei der Wertung." : "Hexe: halbiert die Wertung.") + " Wähle eine unfertige Straße oder Stadt (Punkte auf dem Brett)."));
           return;
         }
         case "robber": {
@@ -1077,7 +1093,7 @@ export function mount(root, ctx) {
           ferrySel && ferrySel.i != null ? btn("✓ Versetzen", confirmStep, "btn", { disabled: !(ferrySel.a != null && ferrySel.b != null) }) : null,
           ferrySel ? btn("✕", () => { ferrySel = null; render(); }, "btn ghost") : null,
           btn("Liegen lassen", () => humanAct({ type: "fmove", skip: true }), ferrySel ? "btn ghost" : "btn"))); break;
-        case "message": put(actionsEl, row(btn("Ausführen", () => humanAct({ type: "message", take: "do" }), "btn"), btn(G.rules.msgPts + " Punkte nehmen", () => humanAct({ type: "message", take: "pts" }), "btn ghost"))); break;
+        case "message": put(actionsEl, row(btn("Ausführen", () => humanAct({ type: "message", take: "do" }), "btn"), btn(E.rulesOf(G, G.cur).msgPts + " Punkte nehmen", () => humanAct({ type: "message", take: "pts" }), "btn ghost"))); break;
         case "msgpick": put(actionsEl, row(btn("✓ Werten", confirmStep, "btn", { disabled: pick == null }))); break;
         case "crop": put(actionsEl, row(btn("A: alle setzen dazu", () => humanAct({ type: "crop", mode: "A" }), "btn"), btn("B: alle nehmen zurück", () => humanAct({ type: "crop", mode: "B" }), "btn ghost"))); break;
         case "croppick": put(actionsEl, row(
@@ -1098,7 +1114,7 @@ export function mount(root, ctx) {
       if (key === modalKey) { if (!key && !modalEl.hidden) { modalEl.hidden = true; modalEl.textContent = ""; } return; }
       modalKey = key;
       modalEl.textContent = ""; modalEl.hidden = !key;
-      if (key) { const box = h("div", { class: "is-mbox" }); modalEl.appendChild(box); build(box); }
+      if (key) { const box = h("div", { class: "is-mbox" + (key === "rules" ? " rk-wide" : "") }); modalEl.appendChild(box); build(box); }
     }
     const mHead = (box, title, sub) => put(box, h("h3", { class: "is-mh" }, title), sub ? h("div", { class: "is-muted" }, sub) : null);
     const closeBtn = () => btn("Schließen", closeUser);
@@ -1113,8 +1129,22 @@ export function mount(root, ctx) {
         h("div", { class: "is-row is-end" }, closeBtn()));
     }
     function rulesModal(box) {
-      mHead(box, "Regeln dieses Spiels");
-      put(box, h("ul", { class: "is-rlist" }, rulesSummary(G.rules).map(t => h("li", null, t))), howTo(G.rules), h("div", { class: "is-row is-end" }, closeBtn()));
+      const draft = clone(G.rules), bot = clone(G.botOver || {});
+      const K = ruleKit(h, { draft, bot, split: E.SPLIT_RULES, locked: E.SETUP_RULES });
+      const extP = extParamFields(K);
+      const extSecs = E.EXPANSIONS.filter(x => G.rules.ext[x.id] && extP[x.id]).map(x => K.sec(x.icon + " " + x.name, ...extP[x.id]()));
+      mHead(box, "⚙︎ Regeln ändern", "Änderungen gelten sofort, nur für dieses Spiel. Erweiterungen und Stapel stehen fest.");
+      put(box, h("div", { class: "rk-modal-body" },
+          h("div", { class: "is-tags" }, rulesSummary(G.rules, G.botOver).map(t => h("span", { class: "is-tag" }, t))),
+          splitNote(h, true),
+          h("div", { class: "is-rgrid" }, baseSections(K), extSecs),
+          howTo(G.rules)),
+        h("div", { class: "is-row is-end is-wrap" }, closeBtn(),
+          btn("Übernehmen", () => {
+            const ch = E.changeRules(G, draft, tidyBot(draft, bot));
+            closeUser();
+            if (ch.length) { toast("Regeln geändert – gilt ab sofort."); audio.play("bell"); after(); }
+          }, "btn")));
     }
     function overModal(box) {
       const order = G.players.map((p, i) => ({ p, i })).sort((a, b) => b.p.score - a.p.score);

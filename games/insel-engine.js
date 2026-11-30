@@ -9,6 +9,8 @@
 // nicht-aufzählbar an G._b und wird bei Bedarf neu gebaut.
 // =====================================================================
 
+import { rulesFor, setBotRules, reviveBot, changeRules as changeRulesBase } from "./rules-split.js?v=1";
+
 export const RES = ["wood", "brick", "sheep", "wheat", "ore"];
 export const RES_NAME = { wood: "Holz", brick: "Lehm", sheep: "Wolle", wheat: "Getreide", ore: "Erz" };
 export const RES_ICON = { wood: "🪵", brick: "🧱", sheep: "🐑", wheat: "🌾", ore: "🪨" };
@@ -94,6 +96,18 @@ export const RULE_PRESETS = [
 
 const clampInt = (v, lo, hi, d) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
 /** Regeln mit Standardwerten auffüllen und Grenzen prüfen */
+/** Regeln, die für Menschen und Bots getrennt eingestellt werden können */
+export const SPLIT_RULES = ["vpToWin", "bonusVP", "discardLimit", "friendlyRobber", "bankRate", "portGeneric", "portSpecial", "setupResources", "startBonus", "devSameTurn", "devPerTurn", "shipMove", "islandBonus", "roadCapture", "costs", "pieces", "cityYield"];
+/** Regeln, die nur beim Spielstart wirken */
+export const SETUP_RULES = ["setupResources", "startBonus", "bankSize", "deck", "robber", "pirate"];
+export const rulesOf = (G, p) => rulesFor(G, p);
+/** Regeln im laufenden Spiel ändern */
+export function changeRules(G, rules, bot, note) {
+  G.fx = [];
+  const ch = changeRulesBase(G, rules, bot, { split: SPLIT_RULES, locked: SETUP_RULES, normalize: normalizeRules });
+  if (ch.length) { log(G, null, "Die Regeln wurden geändert" + (note ? ": " + note : "") + "."); fx(G, { k: "rules" }); checkWin(G); }
+  return ch;
+}
 export function normalizeRules(r) {
   r = r || {};
   const d = DEFAULT_RULES;
@@ -447,7 +461,7 @@ function freshState(G) {
   };
   for (const [k, v] of Object.entries(defaults)) if (G[k] === undefined) G[k] = v;
 }
-export function newGame({ map, rules, players, start: startAt }) {
+export function newGame({ map, rules, bot = null, players, start: startAt }) {
   rules = normalizeRules(rules);
   const n = players.length;
   const G = {
@@ -467,6 +481,7 @@ export function newGame({ map, rules, players, start: startAt }) {
   freshState(G);
   const b = board(G);
   const desert = b.hexes.find(h => h.t === "desert");
+  setBotRules(G, bot, SPLIT_RULES, normalizeRules);
   G.robber = rules.robber && desert ? desert.i : -1;
   if (rules.pirate && b.sea.length) {
     // Pirat startet auf einem Meerfeld möglichst weit weg vom Land-Mittelpunkt
@@ -485,13 +500,14 @@ export function newGame({ map, rules, players, start: startAt }) {
   for (let i = n - 1; i >= 0; i--) order.push((start + i) % n);
   G.setup = { order, step: 0, need: "settlement", last: null, start };
   G.cur = order[0];
-  if (rules.startBonus) for (const p of G.players) for (const r of RES) give(G, p, r, rules.startBonus);
+  G.players.forEach((p, i) => { const sb = rulesFor(G, i).startBonus; if (sb) for (const r of RES) give(G, p, r, sb); });
   log(G, null, "Neues Spiel auf „" + (map.name || "Insel") + "“. " + G.players[G.cur].name + " beginnt.");
   return G;
 }
 /** Gespeicherten Stand wieder benutzbar machen (auch ältere Stände) */
 export function revive(G) {
   G.rules = normalizeRules(G.rules);
+  reviveBot(G, SPLIT_RULES, normalizeRules);
   freshState(G);
   board(G);
   return G;
@@ -533,11 +549,11 @@ export function counts(G, pi) {
   return { settlements: s, cities: c, roads: r, ships: sh };
 }
 export function piecesLeft(G, pi) {
-  const c = counts(G, pi), P = G.rules.pieces;
+  const c = counts(G, pi), P = rulesFor(G, pi).pieces;
   return { road: P.road - c.roads, ship: G.rules.ships ? P.ship - c.ships : 0, settlement: P.settlement - c.settlements, city: P.city - c.cities };
 }
 export function vp(G, pi, hidden = true) {
-  const c = counts(G, pi), p = G.players[pi], R = G.rules;
+  const c = counts(G, pi), p = G.players[pi], R = rulesFor(G, pi);
   let v = c.settlements + 2 * c.cities + ((G.islandVP && G.islandVP[pi]) || 0);
   if (G.longest && G.longest.p === pi) v += R.bonusVP;
   if (G.army && G.army.p === pi) v += R.bonusVP;
@@ -545,7 +561,7 @@ export function vp(G, pi, hidden = true) {
   return v;
 }
 export function rate(G, pi, r) {
-  const b = board(G), R = G.rules;
+  const b = board(G), R = rulesFor(G, pi);
   let best = R.bankRate;
   for (const [v, bd] of Object.entries(G.buildings)) {
     if (bd.p !== pi) continue;
@@ -562,7 +578,7 @@ export function production(G, pi) {
     for (const h of b.verts[v].hexes) {
       const hex = b.hexes[h], res = TERRAIN[hex.t] && TERRAIN[hex.t].res;
       if (!res || h === G.robber) continue;
-      out[res] += pips(hex.n) * (bd.city ? G.rules.cityYield : 1);
+      out[res] += pips(hex.n) * (bd.city ? rulesFor(G, pi).cityYield : 1);
     }
   }
   return out;
@@ -629,7 +645,7 @@ export function shipSpots(G, pi, ignore = -1) {
 }
 /** Schiffe, die gerade versetzt werden dürfen (offenes Ende, nicht in diesem Zug gebaut, nicht am Piraten) */
 export function movableShips(G, pi) {
-  const R = G.rules;
+  const R = rulesFor(G, pi);
   if (!R.ships || !R.shipMove || G.shipMoved || G.phase !== "main" || pi !== G.cur) return [];
   const b = board(G), pe = pirateEdges(G), out = [];
   for (const [e, o] of Object.entries(G.ships)) {
@@ -648,11 +664,11 @@ export function citySpots(G, pi) {
   if (piecesLeft(G, pi).city <= 0) return [];
   return Object.entries(G.buildings).filter(([, bd]) => bd.p === pi && !bd.city).map(([v]) => +v);
 }
-const protectedP = (G, p) => G.rules.friendlyRobber && vp(G, p, false) <= 2;
+const protectedP = (G, p) => rulesFor(G, p).friendlyRobber && vp(G, p, false) <= 2;
 export function robberSpots(G) {
   const b = board(G), cur = G.cur;
   let list = b.hexes.filter(h => h.i !== G.robber).map(h => h.i);
-  if (G.rules.friendlyRobber) {
+  if (G.rules.friendlyRobber || (G.botRules && G.botRules.friendlyRobber)) {
     const safe = list.filter(h => b.hexes[h].verts.every(v => { const bd = G.buildings[v]; return !bd || bd.p === cur || !protectedP(G, bd.p); }));
     if (safe.length) list = safe;
   }
@@ -680,7 +696,7 @@ export function pirateTargets(G, sea) {
 }
 export const currentStealTargets = G => G.thief === "pirate" ? pirateTargets(G, G.pirate) : (G.robber >= 0 ? stealTargets(G, G.robber) : []);
 export function playableDev(G, pi) {
-  const p = G.players[pi], R = G.rules;
+  const p = G.players[pi], R = rulesFor(G, pi);
   if (pi !== G.cur || !["roll", "main"].includes(G.phase) || G.devPlayed >= R.devPerTurn) return [];
   const out = new Set();
   for (const d of p.dev) if (d.t !== "vp" && (R.devSameTurn || d.turn < G.turn)) out.add(d.t);
@@ -690,12 +706,12 @@ export function playableDev(G, pi) {
 
 /** Ritterkarten, die jetzt ausgespielt werden dürften */
 export function playableKnights(G, pi) {
-  const R = G.rules;
+  const R = rulesFor(G, pi);
   return G.players[pi].dev.filter(d => d.t === "knight" && (R.devSameTurn || d.turn < G.turn)).length;
 }
 /** Fremde Straßen, die mit Rittern gekapert werden können (Hausregel) */
 export function captureSpots(G, pi) {
-  const R = G.rules, N = R.roadCapture;
+  const R = rulesFor(G, pi), N = R.roadCapture;
   if (!N || pi !== G.cur || G.phase !== "main" || G.devPlayed >= R.devPerTurn) return [];
   if (playableKnights(G, pi) < N || piecesLeft(G, pi).road <= 0) return [];
   const b = board(G), out = [];
@@ -775,7 +791,7 @@ function updateArmy(G, pi) {
   } else if (G.army.p === pi) G.army.size = k;
 }
 function islandCheck(G, pi, v) {
-  const R = G.rules, b = board(G), isl = b.verts[v].island;
+  const R = rulesFor(G, pi), b = board(G), isl = b.verts[v].island;
   if (!R.islandBonus || isl < 0) return;
   const home = G.home[pi] || [], done = G.islandsDone[pi] || (G.islandsDone[pi] = []);
   if (home.includes(isl) || done.includes(isl)) return;
@@ -800,7 +816,7 @@ export function act(G, a) {
 
 function checkWin(G) {
   if (G.phase === "setup" || G.phase === "over" || G.phase === "special" || G.endless) return;   // gewonnen wird nur im eigenen Zug
-  if (vp(G, G.cur) >= G.rules.vpToWin) {
+  if (vp(G, G.cur) >= rulesFor(G, G.cur).vpToWin) {
     G.overFrom = G.phase;
     G.phase = "over"; G.winner = G.cur; G.ended = Date.now();
     fx(G, { k: "win", p: G.cur });
@@ -831,7 +847,7 @@ function produce(G, sum) {
     for (const v of hex.verts) {
       const bd = G.buildings[v];
       if (!bd) continue;
-      const amt = bd.city ? G.rules.cityYield : 1;
+      const amt = bd.city ? rulesFor(G, bd.p).cityYield : 1;
       if (res === "any") gold[bd.p] = (gold[bd.p] || 0) + amt;
       else { demand[res].set(bd.p, (demand[res].get(bd.p) || 0) + amt); flows.push({ p: bd.p, r: res, n: amt, hex: hex.i, v }); }
     }
@@ -892,7 +908,7 @@ const ACTIONS = {
     if (b.verts[v].island >= 0 && !home.includes(b.verts[v].island)) home.push(b.verts[v].island);
     G.setup.last = v; G.setup.need = "road";
     const second = G.setup.step >= G.players.length;
-    const R = G.rules.setupResources;
+    const R = rulesFor(G, G.cur).setupResources;
     if (R === "both" || (R === "second" && second)) {
       const got = zero();
       for (const h of b.verts[v].hexes) {
@@ -926,7 +942,7 @@ const ACTIONS = {
     if (sum === 7) {
       G.pending = {};
       if (G.rules.robber || G.rules.pirate)
-        G.players.forEach((p, i) => { const n = handSize(p); if (n > G.rules.discardLimit) G.pending[i] = Math.floor(n / 2); });
+        G.players.forEach((p, i) => { const n = handSize(p); if (n > rulesFor(G, i).discardLimit) G.pending[i] = Math.floor(n / 2); });
       if (Object.keys(G.pending).length) { G.phase = "discard"; G.resume = "main"; }
       else startRobber(G, "main");
       return;
@@ -992,7 +1008,7 @@ const ACTIONS = {
     const free = G.phase === "roadBuilding";
     const who = free ? G.cur : builder(G);
     if (typeof who === "string") return who;
-    const p = G.players[who], cost = G.rules.costs.road;
+    const p = G.players[who], cost = rulesFor(G, who).costs.road;
     if (!free && !canAfford(p, cost)) return "Dir fehlen Rohstoffe für eine Straße.";
     if (!roadSpots(G, who).includes(e)) return "Hier kannst du keine Straße bauen.";
     if (!free) { payBank(G, p, cost); fx(G, { k: "pay", p: who, cost, at: { edge: e } }); }
@@ -1007,7 +1023,7 @@ const ACTIONS = {
     const free = G.phase === "roadBuilding";
     const who = free ? G.cur : builder(G);
     if (typeof who === "string") return who;
-    const p = G.players[who], cost = G.rules.costs.ship;
+    const p = G.players[who], cost = rulesFor(G, who).costs.ship;
     if (!free && !canAfford(p, cost)) return "Dir fehlen Rohstoffe für ein Schiff.";
     if (!shipSpots(G, who).includes(e)) return "Hier kannst du kein Schiff bauen.";
     if (!free) { payBank(G, p, cost); fx(G, { k: "pay", p: who, cost, at: { edge: e } }); }
@@ -1036,7 +1052,7 @@ const ACTIONS = {
   settlement(G, { v }) {
     const who = builder(G);
     if (typeof who === "string") return who;
-    const p = G.players[who], cost = G.rules.costs.settlement;
+    const p = G.players[who], cost = rulesFor(G, who).costs.settlement;
     if (!canAfford(p, cost)) return "Dir fehlen Rohstoffe für eine Siedlung.";
     if (!settlementSpots(G, who, false).includes(v)) return "Hier darf keine Siedlung stehen.";
     payBank(G, p, cost);
@@ -1050,7 +1066,7 @@ const ACTIONS = {
   city(G, { v }) {
     const who = builder(G);
     if (typeof who === "string") return who;
-    const p = G.players[who], cost = G.rules.costs.city;
+    const p = G.players[who], cost = rulesFor(G, who).costs.city;
     if (!canAfford(p, cost)) return "Dir fehlen Rohstoffe für eine Stadt.";
     if (!citySpots(G, who).includes(v)) return "Hier kannst du keine Stadt bauen.";
     payBank(G, p, cost);
@@ -1064,7 +1080,7 @@ const ACTIONS = {
     if (typeof who === "string") return who;
     if (!G.rules.devCards) return "Entwicklungskarten sind ausgeschaltet.";
     if (!G.deck.length) return "Es gibt keine Entwicklungskarten mehr.";
-    const p = G.players[who], cost = G.rules.costs.dev;
+    const p = G.players[who], cost = rulesFor(G, who).costs.dev;
     if (!canAfford(p, cost)) return "Dir fehlen Rohstoffe für eine Entwicklungskarte.";
     payBank(G, p, cost);
     fx(G, { k: "pay", p: who, cost, at: { bank: true } });
@@ -1079,7 +1095,7 @@ const ACTIONS = {
   playDev(G, { card, res }) {
     const p = G.players[G.cur];
     if (!playableDev(G, G.cur).includes(card)) return "Diese Karte kannst du gerade nicht ausspielen.";
-    const idx = p.dev.findIndex(d => d.t === card && (G.rules.devSameTurn || d.turn < G.turn));
+    const idx = p.dev.findIndex(d => d.t === card && (rulesFor(G, G.cur).devSameTurn || d.turn < G.turn));
     if (card === "plenty") {
       if (!Array.isArray(res) || res.length !== 2 || !res.every(r => RES.includes(r))) return "Wähle zwei Rohstoffe.";
       const need = {}; for (const r of res) need[r] = (need[r] || 0) + 1;
@@ -1165,10 +1181,10 @@ const ACTIONS = {
     else nextTurn(G);
   },
   capture(G, { e }) {
-    const N = G.rules.roadCapture;
+    const N = rulesFor(G, G.cur).roadCapture;
     if (!captureSpots(G, G.cur).includes(e)) return "Diese Straße kannst du nicht kapern.";
     const p = G.players[G.cur], from = G.roads[e];
-    for (let k = 0; k < N; k++) p.dev.splice(p.dev.findIndex(d => d.t === "knight" && (G.rules.devSameTurn || d.turn < G.turn)), 1);
+    for (let k = 0; k < N; k++) p.dev.splice(p.dev.findIndex(d => d.t === "knight" && (rulesFor(G, G.cur).devSameTurn || d.turn < G.turn)), 1);
     p.knights += N;
     G.devPlayed++;
     G.roads[e] = G.cur;
@@ -1249,9 +1265,10 @@ function vertexScore(G, pi, v) {
   if (port === "any") s += 1.2;
   else if (port && prod[port] >= 4) s += 2.2;
   else if (port) s += 0.4;
-  if (G.rules.islandBonus && b.verts[v].island >= 0 && G.phase !== "setup") {
+  const ib = rulesFor(G, pi).islandBonus;
+  if (ib && b.verts[v].island >= 0 && G.phase !== "setup") {
     const isl = b.verts[v].island;
-    if (!(G.home[pi] || []).includes(isl) && !(G.islandsDone[pi] || []).includes(isl)) s += 3 * G.rules.islandBonus;
+    if (!(G.home[pi] || []).includes(isl) && !(G.islandsDone[pi] || []).includes(isl)) s += 3 * ib;
   }
   return s * noise(p);
 }
@@ -1312,14 +1329,14 @@ function routeTarget(G, pi, only) {
 }
 
 function needFor(G, pi, goal) {
-  const p = G.players[pi], cost = G.rules.costs[goal], miss = {};
+  const p = G.players[pi], cost = rulesFor(G, pi).costs[goal], miss = {};
   for (const r of RES) { const m = (cost[r] || 0) - p.res[r]; if (m > 0) miss[r] = m; }
   return miss;
 }
 
 /** Bank-Tausch, der das Ziel komplett möglich macht (oder null) */
 function tradePlan(G, pi, goal) {
-  const p = G.players[pi], cost = G.rules.costs[goal];
+  const p = G.players[pi], cost = rulesFor(G, pi).costs[goal];
   const miss = needFor(G, pi, goal);
   if (!total(miss)) return null;
   const have = { ...p.res };
@@ -1345,7 +1362,7 @@ function valueWeights(G, pi) {
   for (const r of RES) w[r] = 1;
   const main = goals[0];
   if (main) {
-    const miss = needFor(G, pi, main), cost = G.rules.costs[main];
+    const miss = needFor(G, pi, main), cost = rulesFor(G, pi).costs[main];
     for (const r of RES) { if (miss[r]) w[r] = 2.2; else if ((G.players[pi].res[r] || 0) > (cost[r] || 0) + 1) w[r] = 0.55; }
   }
   return w;
@@ -1356,7 +1373,7 @@ export function botAccepts(G, bi, offer) {
   // offer: { give (vom Anbieter an den Bot), get (vom Bot an den Anbieter) }
   const bot = G.players[bi];
   for (const r of RES) if ((offer.get[r] || 0) > bot.res[r]) return false;
-  if (vp(G, G.cur, false) >= G.rules.vpToWin - 2 && bot.level !== "easy") return false;
+  if (vp(G, G.cur, false) >= rulesFor(G, G.cur).vpToWin - 2 && bot.level !== "easy") return false;
   const w = valueWeights(G, bi);
   let gain = 0, loss = 0;
   for (const r of RES) { gain += (offer.give[r] || 0) * w[r]; loss += (offer.get[r] || 0) * w[r]; }
@@ -1366,7 +1383,7 @@ export function botAccepts(G, bi, offer) {
 
 /** Tauschangebot eines Bots an einen Mitspieler (oder null) */
 function makeOffer(G, pi) {
-  const R = G.rules, p = G.players[pi];
+  const R = rulesFor(G, pi), p = G.players[pi];
   if (!R.playerTrade || G.offersMade >= 3) return null;
   const goals = goalOrder(G, pi);
   for (const g of goals.slice(0, 2)) {
@@ -1379,7 +1396,7 @@ function makeOffer(G, pi) {
       .sort((a, c) => (p.res[c] - (cost[c] || 0)) - (p.res[a] - (cost[a] || 0)));
     if (!spare.length) continue;
     const partners = G.players.map((o, i) => i).filter(i => i !== pi && G.players[i].res[want] > 0
-      && (R.botOffers || G.players[i].bot) && vp(G, i, false) < R.vpToWin - 2);
+      && (R.botOffers || G.players[i].bot) && vp(G, i, false) < rulesFor(G, i).vpToWin - 2);
     shuffle(partners);
     for (const to of partners) {
       if (G.offerKeys.some(k => k.split(":")[0] === String(to))) continue;   // jeden Mitspieler höchstens einmal pro Zug fragen
@@ -1395,7 +1412,7 @@ function makeOffer(G, pi) {
 function chooseDiscard(G, pi, n) {
   const p = G.players[pi], have = { ...p.res }, out = zero();
   const goals = goalOrder(G, pi), keep = {};
-  for (const g of goals.slice(0, 2)) { const c = G.rules.costs[g]; for (const r of RES) keep[r] = Math.max(keep[r] || 0, c[r] || 0); }
+  for (const g of goals.slice(0, 2)) { const c = rulesFor(G, pi).costs[g]; for (const r of RES) keep[r] = Math.max(keep[r] || 0, c[r] || 0); }
   for (let i = 0; i < n; i++) {
     let best = null, bv = -Infinity;
     for (const r of RES) if (have[r] > 0) { const v = have[r] - (keep[r] || 0) + Math.random() * 0.1; if (v > bv) { bv = v; best = r; } }
@@ -1406,7 +1423,7 @@ function chooseDiscard(G, pi, n) {
 
 function chooseRobber(G, pi) {
   const b = board(G), leaderVp = Math.max(...G.players.map((_, i) => i === pi ? 0 : vp(G, i, false)));
-  const weight = o => 1 + vp(G, o, false) / G.rules.vpToWin + (vp(G, o, false) === leaderVp ? 0.5 : 0);
+  const weight = o => 1 + vp(G, o, false) / rulesFor(G, o).vpToWin + (vp(G, o, false) === leaderVp ? 0.5 : 0);
   let best = null, bv = -Infinity;
   if (G.rules.robber) for (const h of robberSpots(G)) {
     const hex = b.hexes[h];
@@ -1502,7 +1519,7 @@ export function botAction(G, pi) {
 
 /** Sonder-Bauphase: nur bauen oder Karten kaufen, kein Handel */
 function botSpecial(G, pi) {
-  const p = G.players[pi], R = G.rules;
+  const p = G.players[pi], R = rulesFor(G, pi);
   for (const g of goalOrder(G, pi)) {
     if (!canAfford(p, R.costs[g])) continue;
     if (g === "city") return { type: "city", v: citySpots(G, pi).map(v => [v, vertexScore(G, pi, v)]).sort((a, c) => c[1] - a[1])[0][0] };
@@ -1514,7 +1531,7 @@ function botSpecial(G, pi) {
 }
 
 function botMain(G, pi) {
-  const p = G.players[pi], R = G.rules;
+  const p = G.players[pi], R = rulesFor(G, pi);
   const dev = playableDev(G, pi);
   // Entwicklungskarten
   if (dev.includes("monopoly")) {

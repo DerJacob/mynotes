@@ -1,6 +1,7 @@
 // =====================================================================
 // Zug um Zug Europa – Regeln, Wertung und Bots (ohne Oberfläche). Spielstand ist reines JSON.
 // =====================================================================
+import { rulesFor, setBotRules, reviveBot, changeRules as changeRulesBase } from "./rules-split.js?v=1";
 import { getMap, nodesOf, placeName, CARD_COLORS, COLOR_NAME, PAX_COLORS, PAX_NAME } from "./zug-maps.js?v=3";
 export { MAPS, MAP_LIST, getMap, ticketName, placeName, nodesOf, PAX_COLORS, PAX_NAME, PAX_HEX } from "./zug-maps.js?v=3";
 const md = G => getMap(G.map);
@@ -38,6 +39,18 @@ export const RULE_PRESETS = [
   { id: "doppel", name: "Alle Doppelstrecken", desc: "Beide Gleise jeder Doppelstrecke sind immer nutzbar, auch zu zweit oder dritt.", rules: { doubleMin: 2 } }
 ];
 const clampInt = (v, lo, hi, d) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
+/** Regeln, die für Menschen und Bots getrennt eingestellt werden können */
+export const SPLIT_RULES = ["trains", "stations", "stationPts", "startCards", "startLong", "startShort", "startKeep", "drawTickets", "keepTickets", "longest", "routePts", "tunnelReveal", "locoFaceTwo", "locoUse", "endTrains", "globetrotter", "paxFirst", "paxSecond"];
+/** Regeln, die nur beim Spielstart wirken */
+export const SETUP_RULES = ["trains", "stations", "startCards", "startLong", "startShort", "startKeep", "colorCards", "locoCards", "ticketSet", "startReturn", "ticketMix", "passengers"];
+export const rulesOf = (G, p) => rulesFor(G, p);
+/** Regeln im laufenden Spiel ändern */
+export function changeRules(G, rules, bot, note) {
+  G.fx = [];
+  const ch = changeRulesBase(G, rules, bot, { split: SPLIT_RULES, locked: SETUP_RULES, normalize: normalizeRules });
+  if (ch.length) { refillFace(G); log(G, null, "Die Regeln wurden geändert" + (note ? ": " + note : "") + "."); fx(G, { k: "rules" }); }
+  return ch;
+}
 export function normalizeRules(r) {
   r = r || {};
   const d = DEFAULT_RULES, o = { ...d, ...r };
@@ -92,7 +105,7 @@ function fx(G, e) { (G.fx || (G.fx = [])).push(e); }
 // ---------------------------------------------------------------------
 // Neues Spiel
 // ---------------------------------------------------------------------
-export function newGame({ rules, players, start, map }) {
+export function newGame({ rules, bot = null, players, start, map }) {
   const R = normalizeRules(rules), M = getMap(map);
   const n = players.length;
   const deck = [];
@@ -102,7 +115,7 @@ export function newGame({ rules, players, start, map }) {
     v: 1, map: M.id, rules: R,
     players: players.map((p, i) => ({
       name: p.name || "Spieler " + (i + 1), color: p.color || PLAYER_COLORS[i % 5].c, bot: !!p.bot, level: p.level || "normal",
-      trains: R.trains, stations: R.stations, hand: emptyHand(), tickets: [], score: 0, done: [],
+      trains: 0, stations: 0, hand: emptyHand(), tickets: [], score: 0, done: [],
       pax: Object.fromEntries(PAX_COLORS.map(c => [c, 0]))
     })),
     deck: shuffle(deck), discard: [], face: [],
@@ -112,6 +125,8 @@ export function newGame({ rules, players, start, map }) {
     phase: "setup", setupQ: [], who: null, drawn: 0,
     turn: 0, log: [], fx: [], started: Date.now()
   };
+  setBotRules(G, bot, SPLIT_RULES, normalizeRules);
+  G.players.forEach((P, p) => { const Rp = rulesFor(G, p); P.trains = Rp.trains; P.stations = Rp.stations; });
   refillFace(G);
   if (R.passengers && M.pax) {   // Fahrgäste aus dem Beutel auf die Städte verteilen
     const bag = shuffle(PAX_COLORS.flatMap(c => Array(10).fill(c)));
@@ -120,8 +135,8 @@ export function newGame({ rules, players, start, map }) {
     G.paxPick = [];
   }
   for (let k = 0; k < n; k++) {
-    const p = G.players[(G.cur + k) % n];
-    for (let i = 0; i < R.startCards; i++) { const c = drawCard(G); if (c) p.hand[c]++; }
+    const p = G.players[(G.cur + k) % n], Rp = rulesFor(G, (G.cur + k) % n);
+    for (let i = 0; i < Rp.startCards; i++) { const c = drawCard(G); if (c) p.hand[c]++; }
   }
   for (let k = 0; k < n; k++) G.setupQ.push((G.cur + k) % n);
   log(G, null, "Neues Spiel. Jeder wählt zuerst seine Ziele.");
@@ -143,8 +158,9 @@ function nextSetup(G) {
   G.offer = [];
   G.phase = "setup";
   if (R.ticketMix) { G.needMix = true; return; }   // erst ansagen, wie viele lange Ziele
-  for (let i = 0; i < R.startLong && G.ldeck.length; i++) G.offer.push(G.ldeck.pop());
-  for (let i = 0; i < R.startShort && G.tdeck.length; i++) G.offer.push(G.tdeck.pop());
+  const Rp = rulesFor(G, p);
+  for (let i = 0; i < Rp.startLong && G.ldeck.length; i++) G.offer.push(G.ldeck.pop());
+  for (let i = 0; i < Rp.startShort && G.tdeck.length; i++) G.offer.push(G.tdeck.pop());
   G.phase = "setup";
 }
 
@@ -170,7 +186,7 @@ function refillFace(G) {
 }
 /** Mögliche Anzahl langer Ziele beim Ziehen: { n, min, max } */
 export function mixRange(G) {
-  const R = G.rules, want = G.phase === "setup" ? R.startLong + R.startShort : R.drawTickets;
+  const R = rulesFor(G, G.who != null ? G.who : G.cur), want = G.phase === "setup" ? R.startLong + R.startShort : R.drawTickets;
   const n = Math.min(want, G.tdeck.length + G.ldeck.length);
   return { n, min: Math.max(0, n - G.tdeck.length), max: Math.min(n, G.ldeck.length) };
 }
@@ -199,11 +215,11 @@ export function routeBlocked(G, p, r) {
 }
 /** Mögliche Bezahlungen [{color, n, locos}] für eine Strecke */
 /** Dürfen auf dieser Strecke Loks als Joker eingesetzt werden? */
-export const locoOK = (G, r) => G.rules.locoUse === "all" || r.tunnel || (G.rules.locoUse === "tunnelsFerries" && r.ferry > 0);
+export const locoOK = (G, r, p = G.cur) => { const u = rulesFor(G, p).locoUse; return u === "all" || r.tunnel || (u === "tunnelsFerries" && r.ferry > 0); };
 export function payOptions(G, p, r) {
   const h = G.players[p].hand, R = G.rules, out = [];
   const minL = R.ferries ? r.ferry : 0;
-  const maxL = locoOK(G, r) ? Math.min(h.loco, r.len) : Math.min(h.loco, minL);
+  const maxL = locoOK(G, r, p) ? Math.min(h.loco, r.len) : Math.min(h.loco, minL);
   const colors = r.color === "gray" ? CARD_COLORS : [r.color];
   for (const c of colors) {
     for (let l = minL; l <= maxL; l++) {
@@ -222,7 +238,7 @@ export function bestPay(G, p, r, prefer) {
   opts.sort((a, b) => a.locos - b.locos || (prefer && prefer[a.color] || 0) - (prefer && prefer[b.color] || 0) || (h[b.color] - b.n) - (h[a.color] - a.n));
   return opts[0];
 }
-export const routePoints = (G, r) => G.rules.routePts[r.len] ?? r.len;
+export const routePoints = (G, r, p = G.cur) => rulesFor(G, p).routePts[r.len] ?? r.len;
 
 // ---------------------------------------------------------------------
 // Ziele, Netze, Wertung
@@ -327,7 +343,7 @@ export function paxScores(G) {
   if (!R.passengers || !G.pax) return out;
   for (const c of PAX_COLORS) {
     const counts = G.players.map(P => (P.pax || {})[c] || 0);
-    counts.forEach((_, i) => { const v = paxRank(counts, i, R.paxFirst, R.paxSecond); if (v) { out.pts[i] += v; out.detail[i][c] = v; } });
+    counts.forEach((_, i) => { const Ri = rulesFor(G, i), v = paxRank(counts, i, Ri.paxFirst, Ri.paxSecond); if (v) { out.pts[i] += v; out.detail[i][c] = v; } });
   }
   return out;
 }
@@ -341,15 +357,16 @@ function finalScoring(G) {
     const lp = longestPath(G, p);
     let tourN = 0;
     if (R.grandTour) { const own = ownRoutes(G, p); ts.tickets.forEach((t, i) => { if (ts.done[i] && !t.country && twoPaths(own, t.a, t.b)) tourN++; }); }
-    return { p, routes: P.score, plus, minus, longest: lp.len, path: lp.path, stations: P.stations * R.stationPts, borrowed: ts.borrowed, done: ts.done, val: ts.val, via: ts.via,
+    return { p, routes: P.score, plus, minus, longest: lp.len, path: lp.path, stations: P.stations * rulesFor(G, p).stationPts, borrowed: ts.borrowed, done: ts.done, val: ts.val, via: ts.via,
       nDone: ts.done.filter(Boolean).length, tourN, tour: GRAND_TOUR[Math.min(5, tourN)] };
   });
   const PX = paxScores(G);
   const maxL = Math.max(0, ...res.map(r => r.longest));
   const maxD = Math.max(0, ...res.map(r => r.nDone));
   for (const r of res) {
-    r.express = R.longest && maxL > 0 && r.longest === maxL ? R.longest : 0;
-    r.globe = R.globetrotter && maxD > 0 && r.nDone === maxD ? R.globetrotter : 0;
+    const Rp = rulesFor(G, r.p);
+    r.express = Rp.longest && maxL > 0 && r.longest === maxL ? Rp.longest : 0;
+    r.globe = Rp.globetrotter && maxD > 0 && r.nDone === maxD ? Rp.globetrotter : 0;
     const P = G.players[r.p];
     r.pax = PX.pts[r.p]; r.paxN = PX.n[r.p];
     P.final = { routes: r.routes, plus: r.plus, minus: r.minus, express: r.express, stations: r.stations, globe: r.globe, tour: r.tour, tourN: r.tourN,
@@ -371,7 +388,7 @@ function finalScoring(G) {
 /** Zwischenstand, als würde jetzt gewertet (ohne Europa-Express) */
 export function projected(G, p) {
   const P = G.players[p], ts = ticketStatus(G, p);
-  return P.score + ts.points + P.stations * G.rules.stationPts + paxScores(G).pts[p];
+  return P.score + ts.points + P.stations * rulesFor(G, p).stationPts + paxScores(G).pts[p];
 }
 
 // ---------------------------------------------------------------------
@@ -384,7 +401,7 @@ function endTurn(G) {
   if (G.lastRound) {
     G.lastRound.left--;
     if (G.lastRound.left <= 0) { finalScoring(G); return; }
-  } else if (P.trains <= G.rules.endTrains) {
+  } else if (P.trains <= rulesFor(G, G.cur).endTrains) {
     G.lastRound = { by: G.cur, left: n };
     log(G, G.cur, pname(G, G.cur) + " hat nur noch " + P.trains + (P.trains === 1 ? " Waggon" : " Waggons") + " – jeder hat noch einen Zug.");
     fx(G, { k: "lastround", p: G.cur });
@@ -414,7 +431,7 @@ const ACTIONS = {
   keep(G, { ids }) {
     if (G.phase !== "setup" && G.phase !== "tickets") return "Jetzt werden keine Ziele gewählt.";
     if (G.needMix) return "Sag zuerst an, wie viele lange Ziele du ziehst.";
-    const R = G.rules, min = G.phase === "setup" ? R.startKeep : R.keepTickets;
+    const R = rulesFor(G, G.who), min = G.phase === "setup" ? R.startKeep : R.keepTickets;
     ids = [...new Set(ids || [])].filter(id => G.offer.includes(id));
     if (ids.length < Math.min(min, G.offer.length)) return "Behalte mindestens " + min + (min === 1 ? " Ziel." : " Ziele.");
     const p = G.who, P = G.players[p];
@@ -437,7 +454,7 @@ const ACTIONS = {
     if (G.phase !== "turn" && G.phase !== "draw") return "Jetzt kannst du keine Karte ziehen.";
     const c = G.face[i];
     if (!c) return "Diese Karte gibt es nicht.";
-    const R = G.rules, P = G.players[G.cur];
+    const R = rulesFor(G, G.cur), P = G.players[G.cur];
     if (c === "loco" && R.locoFaceTwo && G.phase === "draw") return "Eine offene Lok darfst du nur als erste Karte nehmen.";
     G.face.splice(i, 1);
     P.hand[c]++;
@@ -456,7 +473,7 @@ const ACTIONS = {
   },
   claim(G, { route, color, locos }) {
     if (G.phase !== "turn") return "Jetzt kannst du keine Strecke bauen.";
-    const r = md(G).routeById[route], p = G.cur, P = G.players[p], R = G.rules;
+    const r = md(G).routeById[route], p = G.cur, P = G.players[p], R = G.rules, Rp = rulesFor(G, p);
     if (!r) return "Unbekannte Strecke.";
     const blk = routeBlocked(G, p, r);
     if (blk) return blk;
@@ -465,14 +482,14 @@ const ACTIONS = {
     if (n < 0) return "Zu viele Loks.";
     if (n > 0 && r.color !== "gray" && color !== r.color) return "Diese Strecke braucht " + COLOR_NAME[r.color] + ".";
     if (n > 0 && !CARD_COLORS.includes(color)) return "Wähle eine Farbe.";
-    if (locos > (R.ferries ? r.ferry : 0) && !locoOK(G, r)) return R.locoUse === "tunnels" ? "Loks darfst du nur für Tunnel einsetzen." : "Loks darfst du nur für Tunnel und Fähren einsetzen.";
+    if (locos > (R.ferries ? r.ferry : 0) && !locoOK(G, r, p)) return Rp.locoUse === "tunnels" ? "Loks darfst du nur für Tunnel einsetzen." : "Loks darfst du nur für Tunnel und Fähren einsetzen.";
     if (R.ferries && locos < r.ferry) return "Für diese Fähre brauchst du mindestens " + r.ferry + (r.ferry === 1 ? " Lok." : " Loks.");
     if (P.hand.loco < locos || (n > 0 && P.hand[color] < n)) return "Dafür hast du nicht genug Karten.";
     const pay = { color: n > 0 ? color : (r.color === "gray" ? null : r.color), n, locos };
     if (R.tunnels && r.tunnel) {
       // Tunnel: Karten vom Stapel aufdecken
       const reveal = [];
-      for (let i = 0; i < R.tunnelReveal; i++) { const c = drawCard(G); if (c) reveal.push(c); }
+      for (let i = 0; i < Rp.tunnelReveal; i++) { const c = drawCard(G); if (c) reveal.push(c); }
       G.discard.push(...reveal);
       const extra = reveal.filter(c => c === "loco" || (pay.color && c === pay.color && n > 0)).length;
       fx(G, { k: "tunnel", p, route, reveal, extra });
@@ -497,7 +514,7 @@ const ACTIONS = {
   },
   station(G, { city, color, locos }) {
     if (G.phase !== "turn") return "Jetzt kannst du keinen Bahnhof bauen.";
-    const p = G.cur, P = G.players[p], R = G.rules;
+    const p = G.cur, P = G.players[p], R = rulesFor(G, p);
     if (P.stations <= 0) return "Du hast keine Bahnhöfe mehr.";
     const C = md(G).cities[city];
     if (!C) return "Unbekannte Stadt.";
@@ -524,7 +541,7 @@ const ACTIONS = {
     G.offer = [];
     let k = 0;
     if (mix) k = drawMix(G, long);
-    else for (let i = 0; i < G.rules.drawTickets && G.tdeck.length; i++) G.offer.push(G.tdeck.pop());
+    else for (let i = 0; i < rulesFor(G, G.cur).drawTickets && G.tdeck.length; i++) G.offer.push(G.tdeck.pop());
     G.phase = "tickets"; G.who = G.cur;
     if (mix) log(G, G.cur, pname(G, G.cur) + " zieht " + (G.offer.length - k) + " kurze und " + k + (k === 1 ? " langes Ziel." : " lange Ziele."));
     fx(G, { k: "ticketdraw", p: G.cur, n: G.offer.length });
@@ -562,7 +579,7 @@ function afterDraw(G, c) {
   }
   G.phase = "draw"; G.drawn = 1;
 }
-const canSecondDraw = G => G.deck.length + G.discard.length > 0 || G.face.some(c => c !== "loco" || !G.rules.locoFaceTwo);
+const canSecondDraw = G => G.deck.length + G.discard.length > 0 || G.face.some(c => c !== "loco" || !rulesFor(G, G.cur).locoFaceTwo);
 function buildRoute(G, p, r, pay, extra) {
   const P = G.players[p];
   P.hand.loco -= pay.locos; if (pay.n > 0) P.hand[pay.color] -= pay.n;
@@ -570,7 +587,7 @@ function buildRoute(G, p, r, pay, extra) {
   for (let i = 0; i < pay.n; i++) G.discard.push(pay.color);
   G.owner[r.id] = p;
   P.trains -= r.len;
-  const pts = routePoints(G, r);
+  const pts = routePoints(G, r, p);
   P.score += pts;
   fx(G, { k: "claim", p, route: r.id, pts, tunnel: r.tunnel && G.rules.tunnels, ferry: r.ferry && G.rules.ferries, extra });
   log(G, p, pname(G, p) + " baut " + cityName(G, r.a) + " – " + cityName(G, r.b) + " (+" + pts + ").");
@@ -601,15 +618,15 @@ function anyMove(G, p) {
   if (G.tdeck.length || (G.rules.ticketMix && G.ldeck.length)) return true;
   if (md(G).routes.some(r => !routeBlocked(G, p, r) && payOptions(G, p, r).length)) return true;
   const P = G.players[p];
-  if (P.stations > 0) { const cost = G.rules.stations - P.stations + 1; if (CARD_COLORS.some(c => P.hand[c] + P.hand.loco >= cost) || P.hand.loco >= cost) return true; }
+  if (P.stations > 0) { const cost = rulesFor(G, p).stations - P.stations + 1; if (CARD_COLORS.some(c => P.hand[c] + P.hand.loco >= cost) || P.hand.loco >= cost) return true; }
   return false;
 }
 export const canPass = G => (G.phase === "draw" && !canSecondDraw(G)) || (G.phase === "turn" && !anyMove(G, G.cur));
-export const stationCost = (G, p) => G.rules.stations - G.players[p].stations + 1;
+export const stationCost = (G, p) => rulesFor(G, p).stations - G.players[p].stations + 1;
 
 /** Alte Stände aktualisieren */
 export function revive(G) {
-  if (!G.map) G.map = "europa"; G.rules = normalizeRules(G.rules); if (!G.fx) G.fx = [];
+  if (!G.map) G.map = "europa"; G.rules = normalizeRules(G.rules); reviveBot(G, SPLIT_RULES, normalizeRules); if (!G.fx) G.fx = [];
   for (const P of G.players) { if (!P.done) P.done = []; if (!P.pax) P.pax = Object.fromEntries(PAX_COLORS.map(c => [c, 0])); }
   return G;
 }
@@ -713,7 +730,7 @@ function evalTickets(G, p, ids, min) {
 }
 /** Wert eines Fahrgasts der Farbe c für p (Mehrheiten jetzt und umkämpft) */
 function paxValue(G, p, c) {
-  const R = G.rules, counts = G.players.map(P => (P.pax || {})[c] || 0);
+  const R = rulesFor(G, p), counts = G.players.map(P => (P.pax || {})[c] || 0);
   const before = paxRank(counts, p, R.paxFirst, R.paxSecond);
   const margin = counts[p] - Math.max(...counts.filter((_, i) => i !== p));
   counts[p]++;
@@ -729,7 +746,7 @@ function paxBonus(G, p, r) {
 }
 /** Nächste Bot-Aktion für G.who */
 export function botAction(G) {
-  const M = md(G), p = G.who, P = G.players[p], R = G.rules;
+  const M = md(G), p = G.who, P = G.players[p], R = rulesFor(G, p);
   const easy = P.level === "easy";
   if (G.phase === "setup" && G.needMix) { const { min, max } = mixRange(G); return { type: "mix", long: Math.max(min, Math.min(max, easy ? Math.floor(rnd() * 2) : 1)) }; }
   if (G.phase === "pax") {

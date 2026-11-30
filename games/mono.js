@@ -5,9 +5,10 @@
 // Spielstand (über ctx.save):
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke), last (Einstellungen) }
 // =====================================================================
-import * as E from "./mono-engine.js?v=1";
+import * as E from "./mono-engine.js?v=2";
 import * as D from "./mono-draw.js?v=1";
 import { createAudio } from "./insel-audio.js?v=5";
+import { ruleKit, splitNote, botTag, tidyBot } from "./rules-edit.js?v=1";
 
 const BOT_NAMES = ["Anna", "Bruno", "Clara", "Doris", "Emil", "Frieda"];
 const SPEED = { fast: 380, normal: 850, slow: 1500 };
@@ -76,7 +77,7 @@ export function mount(root, ctx) {
   }
   /** Besitzrechtkarte als HTML */
   function deedCard(i, G0, opt = {}) {
-    const f = F[i], R = G0 ? G0.rules : E.DEFAULT_RULES, o = G0 ? G0.owner[i] : null;
+    const o = G0 ? G0.owner[i] : null, f = F[i], R = G0 ? (o != null ? E.rulesOf(G0, o) : G0.rules) : E.DEFAULT_RULES;
     const head = f.t === "street" ? h("div", { class: "mo-deed-h", style: { background: E.GROUPS[f.group].color, color: ["gelb", "hellblau"].includes(f.group) ? "#2a2116" : "#fff" } }, h("small", null, "Besitzrechtkarte"), h("b", null, f.name))
       : h("div", { class: "mo-deed-h plain" }, h("span", { class: "mo-deed-ic" }, f.t === "rail" ? "🚂" : f.icon === "power" ? "💡" : "🚰"), h("b", null, f.name));
     let body;
@@ -128,7 +129,14 @@ export function mount(root, ctx) {
     }
     return E.presetRules(c.rulesId);
   }
-  function rulesSummary(R) {
+  /** Abweichungen für Bots im gewählten Regelwerk */
+  function currentBot() {
+    const c = rec.last;
+    if (c.rulesId === "custom") return clone(c.bot || {});
+    if (c.rulesId && c.rulesId.startsWith("saved:")) { const s = rec.rulesets.find(x => "saved:" + x.id === c.rulesId); if (s) return clone(s.bot || {}); }
+    return {};
+  }
+  function rulesSummary(R, bot) {
     const D0 = E.DEFAULT_RULES, out = [];
     out.push("Startgeld " + fmt(R.startMoney));
     out.push("Los: " + fmt(R.salary) + (R.goDouble ? " (genau drauf: doppelt)" : ""));
@@ -145,6 +153,7 @@ export function mount(root, ctx) {
     if (R.interest !== D0.interest) out.push("Zinsen " + R.interest + " %");
     if (!R.tripleJail) out.push("drei Pasche erlaubt");
     out.push(R.endMode === "last" ? "bis einer übrig ist" : R.endMode === "bankrupt" ? "Ende nach " + plural(R.endBankrupt, "Pleite", "Pleiten") : "Ende nach " + R.endRounds + " Runden");
+    const bt = botTag(bot); if (bt) out.push(bt);
     return out;
   }
 
@@ -209,7 +218,7 @@ export function mount(root, ctx) {
       rulesInfo.textContent = "";
       const p = E.RULE_PRESETS.find(x => x.id === c.rulesId);
       if (p) rulesInfo.appendChild(h("div", { class: "is-muted" }, p.desc));
-      rulesInfo.appendChild(h("div", { class: "is-tags" }, rulesSummary(currentRules()).map(t => h("span", { class: "is-tag" }, t))));
+      rulesInfo.appendChild(h("div", { class: "is-tags" }, rulesSummary(currentRules(), currentBot()).map(t => h("span", { class: "is-tag" }, t))));
       howBox.textContent = ""; howBox.appendChild(howTo(currentRules()));
     };
     if (c.rulesId.startsWith("saved:") && !rec.rulesets.some(x => "saved:" + x.id === c.rulesId)) c.rulesId = "original";
@@ -280,7 +289,7 @@ export function mount(root, ctx) {
     const c = rec.last;
     if (rec.saved && rec.saved.phase !== "over" && !confirm("Dein gespeichertes Spiel wird dabei ersetzt. Trotzdem ein neues Spiel starten?")) return;
     const players = c.seats.map((s, i) => ({ name: (s.name || "").trim() || (s.type === "bot" ? BOT_NAMES[i] : "Spieler " + (i + 1)), color: E.PLAYER_COLORS[s.color].c, token: s.token, bot: s.type === "bot", level: s.level }));
-    G = E.newGame({ rules: currentRules(), players, start: c.startMode === "first" ? 0 : null });
+    G = E.newGame({ rules: currentRules(), bot: currentBot(), players, start: c.startMode === "first" ? 0 : null });
     rec.saved = G; persist();
     show(gameScreen);
   }
@@ -288,58 +297,59 @@ export function mount(root, ctx) {
   // ===================================================================
   // Regel-Editor
   // ===================================================================
+  /** Abschnitte des Regel-Editors (Lobby und im Spiel) */
+  function ruleSections(K) {
+    const { num, chk, sel, sec } = K;
+    return [
+      sec("Geld",
+        num("Startgeld", "startMoney", 0, 20000, "je Spieler"),
+        num("Gehalt über Los", "salary", 0, 2000),
+        chk("Genau auf Los: doppeltes Gehalt", "goDouble", "beliebte Hausregel"),
+        num("Einkommensteuer", "incomeTax", 0, 2000),
+        num("Zusatzsteuer", "luxuryTax", 0, 2000),
+        sel("Frei Parken", "freeParking", [["none", "nur ein Ruhefeld (Original)"], ["pot", "Steuern und Strafen in die Mitte"], ["pot500", "Mitte, danach 500 von der Bank"]])),
+      sec("Kaufen & Miete",
+        chk("Versteigerung", "auction", "wer nicht kauft, löst eine Versteigerung aus"),
+        num("Straßen zu Beginn", "startDeeds", 0, 5, "zufällig, werden bezahlt (Kurzspiel)"),
+        chk("Doppelte Miete mit allen Straßen einer Farbe", "doubleRent", "auf unbebauten Straßen"),
+        chk("Im Gefängnis Miete kassieren", "rentInJail", "wer sitzt, bekommt trotzdem Miete"),
+        num("Hypothekenzinsen", "interest", 0, 50, "Prozent beim Ablösen")),
+      sec("Bauen",
+        chk("Gleichmäßig bauen", "evenBuild", "erst überall ein Haus mehr"),
+        num("Häuser bis zum Hotel", "hotelAfter", 1, 4),
+        chk("Häuser und Hotels begrenzt", "limitHouses"),
+        num("Häuser in der Bank", "houses", 4, 99),
+        num("Hotels in der Bank", "hotels", 1, 40)),
+      sec("Gefängnis",
+        num("Freikaufen kostet", "jailFine", 0, 500),
+        num("Versuche für einen Pasch", "jailTries", 1, 5),
+        chk("Drei Pasche in Folge: Gefängnis", "tripleJail")),
+      sec("Spielende",
+        sel("Das Spiel endet", "endMode", [["last", "wenn nur noch einer übrig ist"], ["bankrupt", "nach einer Anzahl Pleiten"], ["rounds", "nach einer Anzahl Runden"]]),
+        num("Pleiten bis zum Ende", "endBankrupt", 1, 5, "dann gewinnt der Reichste"),
+        num("Runden bis zum Ende", "endRounds", 3, 200, "dann gewinnt der Reichste"))
+    ];
+  }
   function rulesEditor() {
     const c = rec.last;
-    const draft = clone(currentRules());
+    const draft = clone(currentRules()), bot = currentBot();
     const editing = c.rulesId.startsWith("saved:") ? rec.rulesets.find(x => "saved:" + x.id === c.rulesId) : null;
     let name = editing ? editing.name : "Meine Regeln";
-    const num = (label, key, min, max, hint) => h("label", { class: "is-field" },
-      h("span", null, label, hint ? h("small", null, hint) : null),
-      h("input", { class: "is-input is-num", type: "number", min: String(min), max: String(max), value: String(draft[key]), onchange: e => { const v = Math.max(min, Math.min(max, Math.round(+e.target.value || 0))); draft[key] = v; e.target.value = v; } }));
-    const chk = (label, key, hint) => h("label", { class: "is-field is-check" },
-      h("input", { type: "checkbox", checked: !!draft[key], onchange: e => { draft[key] = e.target.checked; } }), h("span", null, label, hint ? h("small", null, hint) : null));
-    const sel = (label, key, opts, hint) => h("label", { class: "is-field" }, h("span", null, label, hint ? h("small", null, hint) : null),
-      h("select", { class: "is-input", onchange: e => { draft[key] = e.target.value; } }, opts.map(([v, t]) => h("option", { value: v, selected: draft[key] === v }, t))));
-    const sec = (title, ...kids) => h("section", { class: "is-card is-rsec" }, h("h3", { class: "is-card-h" }, title), h("div", { class: "is-fields" }, ...kids));
+    const K = ruleKit(h, { draft, bot, split: E.SPLIT_RULES });
+    const out = () => ({ rules: E.normalizeRules(draft), bot: tidyBot(E.normalizeRules(draft), bot) });
     wrap.appendChild(h("div", { class: "is-redit" },
       h("div", { class: "is-head" }, btn("← Zurück", () => show(lobby)), h("div", { class: "is-title sm" }, "Regeln anpassen")),
-      h("div", { class: "is-rgrid" },
-        sec("Geld",
-          num("Startgeld", "startMoney", 0, 20000, "je Spieler"),
-          num("Gehalt über Los", "salary", 0, 2000),
-          chk("Genau auf Los: doppeltes Gehalt", "goDouble", "beliebte Hausregel"),
-          num("Einkommensteuer", "incomeTax", 0, 2000),
-          num("Zusatzsteuer", "luxuryTax", 0, 2000),
-          sel("Frei Parken", "freeParking", [["none", "nur ein Ruhefeld (Original)"], ["pot", "Steuern und Strafen in die Mitte"], ["pot500", "Mitte, danach 500 von der Bank"]])),
-        sec("Kaufen & Miete",
-          chk("Versteigerung", "auction", "nicht gekaufte Straßen werden versteigert"),
-          num("Straßen zu Beginn", "startDeeds", 0, 5, "zufällig, werden bezahlt (Kurzspiel)"),
-          chk("Doppelte Miete mit allen Straßen einer Farbe", "doubleRent", "auf unbebauten Straßen"),
-          chk("Im Gefängnis Miete kassieren", "rentInJail"),
-          num("Hypothekenzinsen", "interest", 0, 50, "Prozent beim Ablösen")),
-        sec("Bauen",
-          chk("Gleichmäßig bauen", "evenBuild", "erst überall ein Haus mehr"),
-          num("Häuser bis zum Hotel", "hotelAfter", 1, 4),
-          chk("Häuser und Hotels begrenzt", "limitHouses"),
-          num("Häuser in der Bank", "houses", 4, 99),
-          num("Hotels in der Bank", "hotels", 1, 40)),
-        sec("Gefängnis",
-          num("Freikaufen kostet", "jailFine", 0, 500),
-          num("Versuche für einen Pasch", "jailTries", 1, 5),
-          chk("Drei Pasche in Folge: Gefängnis", "tripleJail")),
-        sec("Spielende",
-          sel("Das Spiel endet", "endMode", [["last", "wenn nur noch einer übrig ist"], ["bankrupt", "nach einer Anzahl Pleiten"], ["rounds", "nach einer Anzahl Runden"]]),
-          num("Pleiten bis zum Ende", "endBankrupt", 1, 5, "dann gewinnt der Reichste"),
-          num("Runden bis zum Ende", "endRounds", 3, 200, "dann gewinnt der Reichste"))),
+      splitNote(h),
+      h("div", { class: "is-rgrid" }, ruleSections(K)),
       h("div", { class: "is-card is-rfoot" },
         h("label", { class: "is-inline" }, "Name ", h("input", { class: "is-input", value: name, maxlength: "30", oninput: e => { name = e.target.value; } })),
         h("div", { class: "is-row is-wrap" },
           editing ? btn("Löschen", () => { if (!confirm("Regelwerk „" + editing.name + "“ löschen?")) return; rec.rulesets = rec.rulesets.filter(x => x !== editing); c.rulesId = "original"; persist(); show(lobby); }) : null,
-          btn("Nur für dieses Mal", () => { c.rulesId = "custom"; c.rules = E.normalizeRules(draft); persist(); show(lobby); }),
-          editing ? btn("Änderungen speichern", () => { editing.name = name.trim() || editing.name; editing.rules = E.normalizeRules(draft); editing.t = Date.now(); persist(); show(lobby); }, "btn") : null,
+          btn("Nur für dieses Mal", () => { const o = out(); c.rulesId = "custom"; c.rules = o.rules; c.bot = o.bot; persist(); show(lobby); }),
+          editing ? btn("Änderungen speichern", () => { const o = out(); editing.name = name.trim() || editing.name; editing.rules = o.rules; editing.bot = o.bot; editing.t = Date.now(); persist(); show(lobby); }, "btn") : null,
           btn(editing ? "Als neues speichern" : "Speichern", () => {
-            const id = uid();
-            rec.rulesets.push({ id, name: name.trim() || "Meine Regeln", rules: E.normalizeRules(draft), t: Date.now() });
+            const id = uid(), o = out();
+            rec.rulesets.push({ id, name: name.trim() || "Meine Regeln", rules: o.rules, bot: o.bot, t: Date.now() });
             c.rulesId = "saved:" + id; persist(); show(lobby);
           }, editing ? "btn ghost" : "btn")))));
   }
@@ -759,7 +769,7 @@ export function mount(root, ctx) {
       const p = who(), P = G.players[p];
       if (P.bot) { put(box, h("div", { class: "is-wait" }, h("span", { class: "is-dot", style: { background: P.color } }), P.name + " " + phaseText())); return; }
       if (busy()) { put(box, h("div", { class: "is-wait" }, "…")); return; }
-      const R = G.rules, manageBtns = () => h("div", { class: "is-row is-wrap" },
+      const R = E.rulesOf(G, p), manageBtns = () => h("div", { class: "is-row is-wrap" },
         btn("🏠 Verwalten", () => openUser("manage"), "btn ghost", { disabled: !E.owns(G, p).length }),
         btn("🤝 Handeln", () => openUser("trade"), "btn ghost", { disabled: !["roll", "post", "debt"].includes(G.phase) }));
       switch (G.phase) {
@@ -833,8 +843,9 @@ export function mount(root, ctx) {
         const m = mgr();
         if (m != null && G.owner[i] === m) put(infoEl, manageRow(i, m));
       } else {
-        const txt = { go: "Wer über Los zieht, bekommt " + fmt(G.rules.salary) + (G.rules.goDouble ? " – genau darauf das Doppelte." : "."), jail: "Hier sitzt, wer ins Gefängnis muss. Alle anderen sind nur zu Besuch.", park: G.rules.freeParking !== "none" ? "Wer hier landet, bekommt das Geld aus der Mitte (" + fmt(G.pot) + ")." : "Ein Ruhefeld – hier passiert nichts.", gotojail: "Direkt ins Gefängnis, ohne über Los zu gehen.",
-          chance: "Ziehe eine Ereigniskarte (" + G.decks.chance.length + " im Stapel).", chest: "Ziehe eine Gemeinschaftskarte (" + G.decks.chest.length + " im Stapel).", tax: "Zahle " + fmt(G.rules[f.key]) + (G.rules.freeParking !== "none" ? " – das Geld kommt in die Mitte." : " an die Bank.") }[f.t];
+        const bv = (k, f2 = x => x) => G.botRules && G.botRules[k] !== G.rules[k] ? " (Bots: " + f2(G.botRules[k]) + ")" : "";
+        const txt = { go: "Wer über Los zieht, bekommt " + fmt(G.rules.salary) + bv("salary", fmt) + (G.rules.goDouble ? " – genau darauf das Doppelte." : "."), jail: "Hier sitzt, wer ins Gefängnis muss. Alle anderen sind nur zu Besuch.", park: G.rules.freeParking !== "none" ? "Wer hier landet, bekommt das Geld aus der Mitte (" + fmt(G.pot) + ")." : "Ein Ruhefeld – hier passiert nichts.", gotojail: "Direkt ins Gefängnis, ohne über Los zu gehen.",
+          chance: "Ziehe eine Ereigniskarte (" + G.decks.chance.length + " im Stapel).", chest: "Ziehe eine Gemeinschaftskarte (" + G.decks.chest.length + " im Stapel).", tax: "Zahle " + fmt(G.rules[f.key]) + bv(f.key, fmt) + (G.rules.freeParking !== "none" ? " – das Geld kommt in die Mitte." : " an die Bank.") }[f.t];
         put(infoEl, h("p", { class: "is-muted" }, txt));
       }
     }
@@ -882,7 +893,7 @@ export function mount(root, ctx) {
       }
       modalKey = key;
       modalEl.textContent = ""; modalEl.hidden = !key;
-      if (key) { const box = h("div", { class: "is-mbox" + (key === "trade" ? " mo-wide" : "") }); modalEl.appendChild(box); build(box); }
+      if (key) { const box = h("div", { class: "is-mbox" + (key === "trade" ? " mo-wide" : key === "rules" ? " rk-wide" : "") }); modalEl.appendChild(box); build(box); }
     }
     const mHead = (box, title, sub) => put(box, h("h3", { class: "is-mh" }, title), sub ? h("div", { class: "is-muted" }, sub) : null);
     const closeBtn = () => btn("Schließen", closeUser);
@@ -945,7 +956,7 @@ export function mount(root, ctx) {
           h("div", { class: "is-tcols" }, side(me, give, "Du gibst"), side(to, get, G.players[to].name + " gibt")));
         updVerdict();
       };
-      mHead(box, "🤝 Handeln", "Straßen, Geld und Freikarten tauschen. Übernommene Hypotheken kosten sofort " + G.rules.interest + " % Zinsen.");
+      mHead(box, "🤝 Handeln", "Straßen, Geld und Freikarten tauschen. Übernommene Hypotheken kosten sofort " + E.rulesOf(G, me).interest + " % Zinsen.");
       put(box, body, verdict, h("div", { class: "is-row is-end" }, closeBtn(), okBtn));
       draw();
     }
@@ -976,8 +987,20 @@ export function mount(root, ctx) {
         h("div", { class: "is-row is-end" }, closeBtn()));
     }
     function rulesModal(box) {
-      mHead(box, "Regeln dieses Spiels");
-      put(box, h("ul", { class: "is-rlist" }, rulesSummary(G.rules).map(t => h("li", null, t))), howTo(G.rules), h("div", { class: "is-row is-end" }, closeBtn()));
+      const draft = clone(G.rules), bot = clone(G.botOver || {});
+      const K = ruleKit(h, { draft, bot, split: E.SPLIT_RULES, locked: E.SETUP_RULES });
+      mHead(box, "⚙︎ Regeln ändern", "Änderungen gelten sofort, nur für dieses Spiel.");
+      put(box, h("div", { class: "rk-modal-body" },
+          h("div", { class: "is-tags" }, rulesSummary(G.rules, G.botOver).map(t => h("span", { class: "is-tag" }, t))),
+          splitNote(h, true),
+          h("div", { class: "is-rgrid" }, ruleSections(K)),
+          howTo(G.rules)),
+        h("div", { class: "is-row is-end is-wrap" }, closeBtn(),
+          btn("Übernehmen", () => {
+            const ch = E.changeRules(G, draft, tidyBot(draft, bot));
+            closeUser();
+            if (ch.length) { toast("Regeln geändert – gilt ab sofort."); audio.play("bell"); after(); }
+          }, "btn")));
     }
     function overModal(box) {
       const R = G.rules;

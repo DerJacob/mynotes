@@ -10,6 +10,7 @@
 // Ein Zug läuft in Schritten (G.tp.done), jeder Schritt kann auf eine Entscheidung warten (G.phase):
 //   place → gold → magic → magic2 → robber → fig (meeple) → fly → ferry → fmove → score → msg → crop → croppick
 // =====================================================================
+import { rulesFor, setBotRules, reviveBot, changeRules as changeRulesBase } from "./rules-split.js?v=1";
 
 const ALL8 = [0, 1, 2, 3, 4, 5, 6, 7];
 // Wiesen-Vorlagen (Halbkanten) der häufigsten Formen
@@ -388,6 +389,19 @@ export const RULE_PRESETS = [
 function halfDeck() { const d = {}; for (const id of TILE_IDS) { if (TILES[id].set !== "base") continue; d[id] = Math.max(id === START_TILE ? 0 : 1, Math.round(TILES[id].n / 2) - (id === START_TILE ? 1 : 0)); } return d; }
 
 const clampInt = (v, lo, hi, d) => { v = Math.round(Number(v)); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
+/** Regeln, die für Menschen und Bots getrennt eingestellt werden können */
+export const SPLIT_RULES = ["meeples", "cityTile", "cityPennant", "cityIncTile", "cityIncPennant", "smallCity", "roadTile", "roadIncTile", "monastery", "monasteryInc", "farmerCity", "handSize", "endScore",
+  "garden", "innTile", "cathTile", "cathPennant", "bigCount", "goodsPts", "pigBonus", "builder", "pigs", "flyMax", "msgPts", "robberEnd", "mageBonus", "goldStep"];
+/** Regeln, die nur beim Spielstart wirken */
+export const SETUP_RULES = ["meeples", "bigCount", "builder", "pigs", "ext", "deck", "startTile"];
+export const rulesOf = (G, p) => rulesFor(G, p);
+/** Regeln im laufenden Spiel ändern */
+export function changeRules(G, rules, bot, note) {
+  G.fx = [];
+  const ch = changeRulesBase(G, rules, bot, { split: SPLIT_RULES, locked: SETUP_RULES, normalize: normalizeRules });
+  if (ch.length) { log(G, null, "Die Regeln wurden geändert" + (note ? ": " + note : "") + "."); fx(G, { k: "rules" }); }
+  return ch;
+}
 export function normalizeRules(r) {
   r = r || {};
   const d = DEFAULT_RULES, out = { ...d, ...r };
@@ -448,7 +462,7 @@ function newPlayer(p, i, R) {
     cat: { city: 0, road: 0, mon: 0, field: 0, goods: 0, gold: 0, extra: 0 }
   };
 }
-export function newGame({ rules, players, start }) {
+export function newGame({ rules, bot = null, players, start }) {
   rules = normalizeRules(rules);
   const n = players.length, X = rules.ext;
   const G = {
@@ -460,6 +474,8 @@ export function newGame({ rules, players, start }) {
     riverEnd: null, riverTurn: 0, riverLoose: false, tp: null, bonusQ: [], bonusTurn: null,
     start: Number.isInteger(start) && start >= 0 && start < n ? start : Math.floor(rnd() * n)
   };
+  setBotRules(G, bot, SPLIT_RULES, normalizeRules);
+  if (G.botRules) G.players = players.map((p, i) => newPlayer(p, i, rulesFor(G, i)));
   const eff = effectiveDeck(rules);
   const normal = [], river = [];
   let lake = 0;
@@ -484,6 +500,7 @@ export function newGame({ rules, players, start }) {
 /** Alte Spielstände auf den aktuellen Stand bringen */
 export function revive(G) {
   G.rules = normalizeRules(G.rules);
+  reviveBot(G, SPLIT_RULES, normalizeRules);
   const R = G.rules;
   if (!G.fx) G.fx = [];
   G.players.forEach((p, i) => {
@@ -745,8 +762,8 @@ export const canRecall = G => G.rules.ext.abbot && G.phase === "meeple" && abbot
 export const monNeighbors = (G, x, y) => { let n = 0; for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) if ((dx || dy) && tileAt(G, x + dx, y + dy)) n++; return n; };
 const doneCities = (G, g) => { const s = new Set(); for (const c of g.cities) { const cr = find(G, c); if (G.groups[cr].done) s.add(cr); } return s.size; };
 /** Punkte eines Gebiets (ohne Magier/Hexe/Schwein) */
-export function groupPoints(G, rootId, final) {
-  const g = G.groups[rootId], R = G.rules;
+export function groupPoints(G, rootId, final, p) {
+  const g = G.groups[rootId], R = rulesFor(G, p);
   if (g.k === "city") {
     const n = g.tiles.length;
     if (g.cath && R.ext.inns) return final ? 0 : n * R.cathTile + g.pen * R.cathPennant;
@@ -765,8 +782,8 @@ const atPos = (G, f, root) => f && G.groups[root] && rootIs(G, f, root);
 function rootIs(G, pos, root) { const T = tileAt(G, pos.x, pos.y); return T && find(G, T.g[pos.fi]) === root; }
 /** Punkte, die Spieler p für dieses Gebiet bekäme (Schwein, Magier, Hexe eingerechnet) */
 export function pointsFor(G, rootId, p, final) {
-  const g = G.groups[rootId], R = G.rules;
-  let pts = groupPoints(G, rootId, final);
+  const g = G.groups[rootId], R = rulesFor(G, p);
+  let pts = groupPoints(G, rootId, final, p);
   if (g.k === "field" && R.ext.traders && G.meeples.some(m => m.t === "pig" && m.p === p && rootOf(G, m) === rootId)) pts += doneCities(G, g) * R.pigBonus;
   if ((g.k === "city" || g.k === "road") && R.ext.mage) {
     if (atPos(G, G.mage, rootId)) pts += g.tiles.length * R.mageBonus;
@@ -888,7 +905,7 @@ export const goldValue = (n, step = 3) => n * Math.min(4, 1 + Math.floor(Math.ma
 function finalScoring(G) {
   const R = G.rules, X = R.ext;
   G.phase = "over";
-  if (X.robbers) G.players.forEach((p, i) => { if (p.rob != null && p.rob >= 0) { p.rob = -1; award(G, i, R.robberEnd, "extra", "final"); if (R.robberEnd) log(G, i, p.name + "s Räuber bringt am Ende " + R.robberEnd + " Punkte."); } });
+  if (X.robbers) G.players.forEach((p, i) => { const re = rulesFor(G, i).robberEnd; if (p.rob != null && p.rob >= 0) { p.rob = -1; award(G, i, re, "extra", "final"); if (re) log(G, i, p.name + "s Räuber bringt am Ende " + re + " Punkte."); } });
   const done = new Set();
   for (const m of G.meeples) {
     if (m.t === "builder" || m.t === "pig") continue;
@@ -903,11 +920,11 @@ function finalScoring(G) {
   if (X.traders) for (const w of Object.keys(GOODS)) {
     const max = Math.max(0, ...G.players.map(p => p.goods[w] || 0));
     if (!max) continue;
-    G.players.forEach((p, i) => { if ((p.goods[w] || 0) === max) { award(G, i, R.goodsPts, "goods", "final"); log(G, i, "Mehrheit " + GOODS[w] + ": " + p.name + " +" + R.goodsPts + "."); fx(G, { k: "goodsend", p: i, w, pts: R.goodsPts }); } });
+    G.players.forEach((p, i) => { const gp = rulesFor(G, i).goodsPts; if ((p.goods[w] || 0) === max) { award(G, i, gp, "goods", "final"); log(G, i, "Mehrheit " + GOODS[w] + ": " + p.name + " +" + gp + "."); fx(G, { k: "goodsend", p: i, w, pts: gp }); } });
   }
   if (X.gold) {
     G.gold = {};
-    G.players.forEach((p, i) => { const v = goldValue(p.gold, R.goldStep); if (v) { award(G, i, v, "gold", "final"); log(G, i, p.name + ": " + p.gold + " Goldbarren = " + v + " Punkte."); } });
+    G.players.forEach((p, i) => { const v = goldValue(p.gold, rulesFor(G, i).goldStep); if (v) { award(G, i, v, "gold", "final"); log(G, i, p.name + ": " + p.gold + " Goldbarren = " + v + " Punkte."); } });
   }
   const best = Math.max(...G.players.map(p => p.score));
   G.winners = G.players.map((p, i) => p.score === best ? i : -1).filter(i => i >= 0);
@@ -929,7 +946,7 @@ function placeable(G, id) {
 }
 /** Hand auffüllen; Plättchen, die nirgends passen, fliegen raus (oder zurück in den Stapel). Flussplättchen kommen einzeln. */
 function refill(G, pi) {
-  const p = G.players[pi], R = G.rules;
+  const p = G.players[pi], R = rulesFor(G, pi);
   p.hand = p.hand.filter(id => { if (placeable(G, id)) return true; discard(G, id); return false; });
   let guard = 0;
   while (G.deck.length && guard++ < 500) {
@@ -947,7 +964,7 @@ function discard(G, id) { G.discarded++; log(G, null, "„" + TILES[id].name + "
 function nextTurn(G) {
   const n = G.players.length;
   G.bonusQ = []; G.bonusTurn = null; G.tp = null;
-  if (G.rules.endScore && G.players.some(p => p.score >= G.rules.endScore)) { finalScoring(G); return; }
+  if (G.players.some((p, i) => { const es = rulesFor(G, i).endScore; return es && p.score >= es; })) { finalScoring(G); return; }
   for (let k = 1; k <= n; k++) {
     const pi = (G.cur + k) % n;
     refill(G, pi);
@@ -966,7 +983,7 @@ function endTurn(G) {
   if (tp.builderTrig) G.bonusQ.push("builder");
   for (let i = 0; i < tp.extra; i++) G.bonusQ.push("msg");
   G.tp = null;
-  if (G.rules.endScore && G.players.some(p => p.score >= G.rules.endScore)) { finalScoring(G); return; }
+  if (G.players.some((p, i) => { const es = rulesFor(G, i).endScore; return es && p.score >= es; })) { finalScoring(G); return; }
   while (G.bonusQ.length) {
     const b = G.bonusQ.shift();
     refill(G, G.cur);
@@ -1234,7 +1251,7 @@ const ACTIONS = {
     if (!figureSpots(G).some(s => s.t === t && s.fi === fi)) return "Dort darf die Figur nicht hin.";
     if (t === "fly") {
       const rt = rot(tileAt(G, tp.x, tp.y).t, tileAt(G, tp.x, tp.y).r);
-      const d = 1 + Math.floor(rnd() * G.rules.flyMax), dir = rt.fly;
+      const d = 1 + Math.floor(rnd() * rulesFor(G, G.cur).flyMax), dir = rt.fly;
       const tx = tp.x + DX8[dir] * d, ty = tp.y + DY8[dir] * d;
       tp.fly = { x: tx, y: ty, d };
       const opts = flyOptions(G);
@@ -1291,10 +1308,11 @@ const ACTIONS = {
     if (need(G, "message")) return need(G, "message");
     const tp = G.tp, card = tp.card;
     if (take === "pts" || card == null) {
-      log(G, G.cur, pname(G, G.cur) + " nimmt statt der Depesche " + G.rules.msgPts + " Punkte.");
-      if (G.rules.msgPts) fx(G, { k: "msgpts", p: G.cur, pts: G.rules.msgPts });
+      const mp = rulesFor(G, G.cur).msgPts;
+      log(G, G.cur, pname(G, G.cur) + " nimmt statt der Depesche " + mp + " Punkte.");
+      if (mp) fx(G, { k: "msgpts", p: G.cur, pts: mp });
       const c = tp.card; tp.card = null; G.msgDeck.push(c); tp.msgs--;
-      award(G, G.cur, G.rules.msgPts, "extra", "msg");
+      award(G, G.cur, mp, "extra", "msg");
       G.phase = "step"; advance(G); return;
     }
     if (card === 8) {
@@ -1417,8 +1435,8 @@ function preview(G, id, x, y, r) {
   }
   return info;
 }
-function pointsOf(G, I, complete) {
-  const R = G.rules, ext = R.ext.inns;
+function pointsOf(G, I, complete, p) {
+  const R = rulesFor(G, p), ext = R.ext.inns;
   let v = 0;
   if (I.k === "city") {
     if (I.cath && ext) v = complete ? I.tiles * R.cathTile + I.pen * R.cathPennant : 0;
@@ -1437,17 +1455,17 @@ function areaValue(G, pi, A, progress) {
   const mineN = A.m[pi] || 0, mine = mineN === max;
   const opp = Object.entries(A.m).filter(([p, n]) => +p !== pi && n === max).length;
   let val;
-  if (A.open === 0) val = pointsOf(G, A, true);
+  if (A.open === 0) val = pointsOf(G, A, true, pi);
   else {
     const chance = 1 / (1 + 0.45 * A.open) * (1 - progress * 0.6);
-    val = pointsOf(G, A, false) + (pointsOf(G, A, true) - pointsOf(G, A, false)) * chance;
+    val = pointsOf(G, A, false, pi) + (pointsOf(G, A, true, pi) - pointsOf(G, A, false, pi)) * chance;
   }
   return (mine ? val : 0) - (opp ? val * 0.75 * opp : 0);
 }
 const groupInfo = (G, g, root) => ({ k: g.k, tiles: g.tiles.length, open: g.open, pen: g.pen || 0, m: g.m, cath: g.cath, inn: g.inn, mage: magicRoot(G, "mage") === root, witch: magicRoot(G, "witch") === root });
 /** Bewertung eines Zugs aus Sicht von pi (Zuwachs gegenüber vorher). opt = {t, fi} oder null */
 function evalMove(G, pi, info, id, x, y, r, opt, progress) {
-  const R = G.rules, X = R.ext, me = G.players[pi], TT = TILES[id];
+  const R = rulesFor(G, pi), X = R.ext, me = G.players[pi], TT = TILES[id];
   let v = 0;
   const t = opt && opt.t, fi = opt ? opt.fi : null, w = opt ? weight(G, t) : 0;
   const meepleLeft = me.meeples - (t === "n" || t === "fly" ? 1 : 0);
@@ -1505,7 +1523,8 @@ function evalMove(G, pi, info, id, x, y, r, opt, progress) {
 function flyGuess(G, pi, x, y, r, progress) {
   const d0 = G._flyDir;
   let sum = 0;
-  for (let d = 1; d <= G.rules.flyMax; d++) {
+  const flyMax = rulesFor(G, pi).flyMax;
+  for (let d = 1; d <= flyMax; d++) {
     const T = tileAt(G, x + DX8[d0] * d, y + DY8[d0] * d);
     if (!T) continue;
     let best = 0;
@@ -1519,11 +1538,11 @@ function flyGuess(G, pi, x, y, r, progress) {
     });
     sum += best;
   }
-  return sum / G.rules.flyMax;
+  return sum / flyMax;
 }
 /** Bester Zug eines Bots: { place: {t,x,y,r}, opt } */
 export function botMove(G, pi = G.cur) {
-  const p = G.players[pi], X = G.rules.ext, R = G.rules;
+  const p = G.players[pi], X = G.rules.ext, R = rulesFor(G, pi);
   const total = deckSize(R) || 1;
   const progress = Math.min(1, 1 - G.deck.length / total);
   let best = null, bv = -Infinity;
@@ -1560,7 +1579,7 @@ export function botMove(G, pi = G.cur) {
 const pick = a => a[Math.floor(Math.random() * a.length)];
 /** Nächste Bot-Aktion */
 export function botAction(G, pi = actor(G)) {
-  const R = G.rules, tp = G.tp, me = G.players[pi];
+  const R = rulesFor(G, pi), tp = G.tp, me = G.players[pi];
   const total = deckSize(R) || 1, progress = Math.min(1, 1 - G.deck.length / total);
   switch (G.phase) {
     case "place": {
@@ -1595,7 +1614,7 @@ export function botAction(G, pi = actor(G)) {
       let best = null, bv = -Infinity;
       for (const fig of ["mage", "witch"]) for (const s of magicSpots(G, fig)) {
         const g = G.groups[s.root], o = owners(g);
-        const base = groupPoints(G, s.root, false);
+        const base = groupPoints(G, s.root, false, pi);
         let v = Math.random() * 0.2;
         if (fig === "mage") v += o.includes(pi) ? g.tiles.length * R.mageBonus * (o.length === 1 ? 1 : 0.5) : o.length ? -g.tiles.length * 0.6 : 0.1;
         else v += o.length && !o.includes(pi) ? base / 2 : o.includes(pi) ? -base / 2 : 0.05;
@@ -1660,7 +1679,7 @@ export function botAction(G, pi = actor(G)) {
     case "croppick": {
       const opts = cropOptions(G, pi);
       if (!opts.length) return { type: "croppick", m: null };
-      const val = i => { const r = rootOf(G, G.meeples[i]), g = G.groups[r]; return g.k === "field" ? groupPoints(G, r, true) : groupPoints(G, r, false); };
+      const val = i => { const r = rootOf(G, G.meeples[i]), g = G.groups[r]; return g.k === "field" ? groupPoints(G, r, true, pi) : groupPoints(G, r, false, pi); };
       if (tp.cropMode === "A") { if (me.meeples <= 1 && progress < 0.8) return { type: "croppick", m: null }; return { type: "croppick", m: opts.sort((a, b) => val(b) - val(a))[0] }; }
       return { type: "croppick", m: opts.sort((a, b) => val(a) - val(b))[0] };
     }

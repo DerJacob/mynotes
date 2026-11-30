@@ -2,7 +2,7 @@
 // Inselsiedler – Zeichnen des Spielbretts (Canvas). Alles selbst gezeichnet, keine Bilder.
 // Wird vom Spiel, der Vorschau und dem Karteneditor benutzt.
 // =====================================================================
-import { TERRAIN, RES, RES_NAME, hexXY, vertXY, SQ3, pips, rng } from "./insel-engine.js?v=4";
+import { TERRAIN, RES, RES_NAME, hexXY, vertXY, SQ3, pips, rng } from "./insel-engine.js?v=5";
 
 export const TERRAIN_COLOR = {
   forest: ["#3f8f3a", "#24622a"], hills: ["#d07a45", "#a4512a"], pasture: ["#9ccc58", "#6fa23a"],

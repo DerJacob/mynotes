@@ -4,7 +4,7 @@
 // Straßen mit Spurrillen · Flüsse und Seen mit Ufern · Klöster, Gärten, Wirtshäuser und die Symbole der Erweiterungen.
 // Gezeichnet wird ungedreht; das Brett dreht das fertige Bild.
 // =====================================================================
-import { TILES, rot, featPos } from "./burg-engine.js?v=2";
+import { TILES, rot, featPos } from "./burg-engine.js?v=3";
 
 // ---------------------------------------------------------------------
 // Hilfen
