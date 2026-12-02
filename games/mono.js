@@ -5,7 +5,7 @@
 // Spielstand (über ctx.save):
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke), last (Einstellungen) }
 // =====================================================================
-import * as E from "./mono-engine.js?v=4";
+import * as E from "./mono-engine.js?v=5";
 import * as U from "./stats-ui.js?v=1";
 import { snapshot, pushHistory } from "./stats.js?v=1";
 import * as D from "./mono-draw.js?v=1";

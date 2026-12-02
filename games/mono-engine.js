@@ -5,7 +5,7 @@
 // oder Bankrott) · post (nach dem Wurf: verwalten, Zug beenden) · offer (Handelsangebot beantworten) · over
 // =====================================================================
 import { rulesFor, setBotRules, reviveBot, changeRules as changeRulesBase } from "./rules-split.js?v=1";
-import * as ST from "./mono-stats.js?v=1";
+import * as ST from "./mono-stats.js?v=2";
 import { FIELDS, GROUPS, GROUP_ORDER, GROUP_FIELDS, RAILS, UTILS, RAIL_RENT, CHANCE, CHEST, CARD_BY_ID, JAIL, GO, BUYABLE, PLAYER_COLORS, TOKENS } from "./mono-data.js?v=1";
 export { FIELDS, GROUPS, GROUP_ORDER, GROUP_FIELDS, RAILS, UTILS, CARD_BY_ID, JAIL, BUYABLE, PLAYER_COLORS, TOKENS };
 export { TOKEN_NAME, CHANCE, CHEST } from "./mono-data.js?v=1";

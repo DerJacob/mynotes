@@ -34,7 +34,8 @@ export function tally(G, a, before, H) {
       case "jail": add(S, e.p, "jail"); break;
       case "pay": {
         if (e.why === "report" && reported.has(e.from)) break;
-        if (e.why === "report") { money(e.from, "other", -e.amount); break; }
+        // eine früher abgerechnete, aber erst jetzt bezahlte Quartalsabrechnung: Posten sind schon gezählt
+        if (e.why === "report") { cat[e.from] -= e.amount; break; }
         money(e.from, e.why, -e.amount);
         if (e.to != null) {
           money(e.to, e.why, e.amount);
@@ -45,8 +46,10 @@ export function tally(G, a, before, H) {
           flow(S, "rent", e.from, e.to, e.amount);
           hist(S, "rentf", f + ":" + e.to, e.amount);
           add(S, e.to, "rentHits"); add(S, e.from, "rentPaidN");
-          best(S, "rent", e.amount, { p: e.to, from: e.from, field: f });
+          best(S, "rent", e.full || e.amount, { p: e.to, from: e.from, field: f });
         }
+        if (e.why === "profit" && e.to != null) { flow(S, "profit", e.from, e.to, e.amount); if (e.field != null) hist(S, "rentf", e.field + ":" + e.to, e.amount); }
+        if (e.why === "quote" && e.to != null) flow(S, "quote", e.from, e.to, e.amount);
         if (e.why === "tax") add(S, e.from, "taxN");
         break;
       }
@@ -56,6 +59,8 @@ export function tally(G, a, before, H) {
         break;
       case "report":
         for (const it of e.items) money(e.p, it.k, it.v);
+        // negatives Ergebnis, das erst später bezahlt wird: Geld ist noch nicht geflossen
+        if (e.net < 0 && !(G.fx || []).some(x => x.k === "pay" && x.why === "report" && x.from === e.p)) cat[e.p] -= e.net;
         add(S, e.p, "reports"); best(S, "report", e.net, { p: e.p });
         break;
       case "buy":
@@ -95,6 +100,11 @@ export function tally(G, a, before, H) {
       case "escaped": add(S, e.p, "escaped"); break;
       case "expired": add(S, e.p, "expired", e.amount); break;
       case "shares": add(S, e.p, "giftShares"); break;
+      case "seed": add(S, e.p, "seedShares", e.n); add(S, e.p, "seedValue", e.value); hist(S, "seedSector", e.sector, e.value); break;
+      case "takeover": add(S, e.p, "takeovers"); add(S, e.from, "takenOver"); flow(S, "deeds", e.from, e.p, 1); flow(S, "takeover", e.p, e.from, 1); best(S, "takeover", e.amount, { p: e.p, from: e.from, field: e.field }); break;
+      case "loancall": add(S, e.p, "loanCalls"); add(S, e.p, "loanCallSum", e.amount); break;
+      case "taxPaid": add(S, e.p, e.kind === "profit" ? "ptaxN" : "ftaxN"); if (e.kind === "profit") add(S, e.p, "ptax", e.pay); break;
+      case "bankSale": add(S, G.cur, "bankSales"); break;
     }
   }
   if (a && a.type === "tax" && a.mode) add(S, before.who, "tax:" + a.mode);
@@ -117,13 +127,16 @@ const CATS_IN = [
   ["go", "Gehalt über Los", "#2f9a48"], ["salary", "Gehalt", "#2f9a48"], ["rent", "Miete", "#e0a030"], ["umsatz", "Umsatz der Firmen", "#d9822b"],
   ["div", "Dividenden", "#2b6fb5"], ["save", "Guthabenzinsen", "#5aa0d6"], ["energy", "Stromverkauf", "#f4c542"], ["util", "Anteil Energiekosten", "#c7b24a"],
   ["card", "Karten", "#ef8a1f"], ["pot", "Frei Parken", "#7fbf5f"], ["stock", "Aktienverkäufe", "#4f6fd0"], ["loan", "Kredite", "#8a6fd0"],
-  ["mortgage", "Hypotheken", "#8f9aa3"], ["sell", "Rückbau", "#a0846a"], ["trade", "Handel", "#c060a0"], ["bankrupt", "Pleite-Erbe", "#d05050"], ["other", "Sonstiges", "#777"]
+  ["mortgage", "Hypotheken", "#8f9aa3"], ["sell", "Rückbau", "#a0846a"], ["trade", "Handel", "#c060a0"], ["profit", "Gewinnbeteiligung", "#3fa7a0"],
+  ["takeover", "Übernahme-Erlös", "#9b59b6"], ["quote", "Insolvenzquote", "#b05a3a"], ["seed", "Startdepot ausgezahlt", "#5b7fb5"], ["liquidation", "Notverkauf (Pleite)", "#a05050"],
+  ["bankrupt", "Pleite-Erbe", "#d05050"], ["other", "Sonstiges", "#777"]
 ];
 const CATS_OUT = [
   ["rent", "Miete", "#e0a030"], ["tax", "Steuern", "#d9534f"], ["fine", "Steuerstrafen", "#a02828"], ["buy", "Käufe", "#2f9a48"], ["build", "Bauen", "#1f7a50"],
   ["energy", "Energie & Heizung", "#f4c542"], ["co2", "CO₂-Abgabe", "#7a7a7a"], ["loan", "Kreditzinsen", "#8a6fd0"], ["loanpay", "Tilgung", "#6a50b0"],
   ["stock", "Aktienkäufe", "#4f6fd0"], ["jail", "Gefängnis / Kaution", "#555f6b"], ["card", "Karten", "#ef8a1f"], ["unmortgage", "Hypotheken ablösen", "#8f9aa3"],
-  ["interest", "Zinsen", "#b08060"], ["trade", "Handel", "#c060a0"], ["bankrupt", "Pleite", "#d05050"], ["other", "Sonstiges", "#777"]
+  ["interest", "Zinsen", "#b08060"], ["trade", "Handel", "#c060a0"], ["profit", "Gewinnbeteiligung", "#3fa7a0"], ["takeover", "Übernahmen", "#9b59b6"],
+  ["quote", "Insolvenzquote", "#b05a3a"], ["bankrupt", "Pleite", "#d05050"], ["other", "Sonstiges", "#777"]
 ];
 /**
  * Auswertung. view = { players, stats, winners, wealth[], money[], kind: "mono"|"wirt" }
@@ -150,7 +163,10 @@ export function render(h, U, view, D, start) {
     trd ? { icon: "🤝", title: "Handelte am meisten", value: trd.v + "×", p: trd.p } : null,
     wirt && lead("evadedSum") ? { icon: "🕵️", title: "Hinterzog am meisten", value: U.eur(lead("evadedSum").v), p: lead("evadedSum").p } : null,
     wirt && lead("stockVol") ? { icon: "📈", title: "Börsenhai (Umsatz)", value: U.eur(lead("stockVol").v), p: lead("stockVol").p } : null,
-    wirt && S.top.report ? { icon: "📊", title: "Beste Quartalsabrechnung", value: U.eur(S.top.report.v), p: S.top.report.p } : null
+    wirt && S.top.report ? { icon: "📊", title: "Beste Quartalsabrechnung", value: U.eur(S.top.report.v), p: S.top.report.p } : null,
+    wirt && lead(IN + "profit") ? { icon: "🪙", title: "Aktionärs-König", value: U.eur(lead(IN + "profit").v), p: lead(IN + "profit").p, sub: "Gewinnbeteiligung kassiert" } : null,
+    wirt && S.top.takeover ? { icon: "🦈", title: "Größte Übernahme", value: U.eur(S.top.takeover.v), p: S.top.takeover.p, sub: D.fieldName(S.top.takeover.field) + " von " + P[S.top.takeover.from].name } : null,
+    wirt && lead("ptax") ? { icon: "🏛️", title: "Größter Steuerzahler", value: U.eur(lead("ptax").v), p: lead("ptax").p, sub: "Gewinnsteuer" } : null
   ];
   const overview = () => h("div", null,
     U.records(h, P, recs),
@@ -170,6 +186,8 @@ export function render(h, U, view, D, start) {
       { label: "Handel abgeschlossen", vals: cv("trades") },
       { label: "Versteigerungen gewonnen", vals: cv("auctionWins") },
       wirt ? { label: "Aktiengeschäfte", vals: cv("stockTrades") } : null,
+      wirt ? { label: "Gewinnbeteiligung erhalten", vals: cv(IN + "profit"), fmt: U.eur, hi: "max" } : null,
+      wirt ? { label: "Übernahmen", vals: cv("takeovers"), hi: "max" } : null,
       wirt ? { label: "Kredite aufgenommen", vals: cv(IN + "loan"), fmt: U.eur } : null
     ])));
   const moneyTab = () => h("div", null,
@@ -181,6 +199,9 @@ export function render(h, U, view, D, start) {
       U.perPlayerFlows(h, P, S.m.money, U.eur, ["zahlte am meisten an", "bekam am meisten von"])),
     S.m.rent ? U.sec(h, "Nur Miete", U.matrix(h, P, S.m.rent, { fmt: U.eur, color: "#e0a030" })) : null,
     S.m.deeds ? U.sec(h, "Abgegebene Felder beim Handel", U.matrix(h, P, S.m.deeds, { fmt: v => String(v), color: "#c060a0" })) : null,
+    S.m.profit ? U.sec(h, "Gewinnbeteiligung: Wer zahlt welchen Aktionären?", U.matrix(h, P, S.m.profit, { fmt: U.eur, color: "#3fa7a0", corner: "Mieter ↓  Aktionär →" })) : null,
+    S.m.takeover ? U.sec(h, "Feindliche Übernahmen", U.matrix(h, P, S.m.takeover, { fmt: v => v + "×", color: "#9b59b6", corner: "Käufer ↓  übernommen von →", giveLabel: "übernommen", getLabel: "verloren" })) : null,
+    S.m.quote ? U.sec(h, "Insolvenzquote: Wer bekam was aus der Pleite?", U.matrix(h, P, S.m.quote, { fmt: U.eur, color: "#b05a3a", corner: "pleite ↓  Gläubiger →" })) : null,
     S.m.forgive ? U.sec(h, "Erlassene Schulden", U.matrix(h, P, S.m.forgive, { fmt: U.eur, color: "#2f9a48", corner: "erlässt ↓  wem →", giveLabel: "erlassen", getLabel: "geschenkt" })) : null,
     S.m.ruin ? U.sec(h, "Wer hat wen in die Pleite getrieben?", U.matrix(h, P, S.m.ruin, { fmt: v => v + "×", color: "#d05050", corner: "Gläubiger ↓  pleite →", giveLabel: "Pleiten", getLabel: "pleite" })) : null);
   const fieldsTab = () => {
@@ -206,6 +227,8 @@ export function render(h, U, view, D, start) {
     return h("div", null,
       U.sec(h, "Steuern", U.table(h, P, [
         { label: "Steuern gezahlt", vals: cv(OUT + "tax"), fmt: U.eur },
+        { label: "davon Gewinnsteuer", vals: cv("ptax"), fmt: U.eur, hi: "max" },
+        { label: "Steuererklärungen (Quartal)", vals: cv("ptaxN") },
         { label: "Ehrlich gezahlt", vals: cv("tax:honest") },
         { label: "Mit Steuerberater", vals: cv("tax:advisor") },
         { label: "Getrickst", vals: cv("tax:evade"), hi: "max" },
@@ -215,18 +238,25 @@ export function render(h, U, view, D, start) {
         { label: "Verjährt (gespart)", vals: cv("expired"), fmt: U.eur, hi: "max" }
       ])),
       U.sec(h, "Börse und Bank", U.table(h, P, [
+        { label: "Startdepot angelegt", vals: cv("seedValue"), fmt: U.eur },
         { label: "Aktien gekauft", vals: cv(OUT + "stock"), fmt: U.eur },
         { label: "Aktien verkauft", vals: cv(IN + "stock"), fmt: U.eur },
         { label: "Dividenden", vals: cv(IN + "div"), fmt: U.eur, hi: "max" },
+        { label: "Gewinnbeteiligung erhalten", vals: cv(IN + "profit"), fmt: U.eur, hi: "max" },
+        { label: "Gewinnbeteiligung gezahlt", vals: cv(OUT + "profit"), fmt: U.eur, hi: "min" },
+        { label: "Übernahmen (bezahlt)", vals: cv(OUT + "takeover"), fmt: U.eur },
+        { label: "Übernommen (Erlös)", vals: cv(IN + "takeover"), fmt: U.eur },
         { label: "Kredite aufgenommen", vals: cv(IN + "loan"), fmt: U.eur },
         { label: "Kreditzinsen", vals: cv(OUT + "loan"), fmt: U.eur },
+        { label: "Kreditkündigungen", vals: cv("loanCallSum"), fmt: U.eur },
         { label: "Guthabenzinsen", vals: cv(IN + "save"), fmt: U.eur },
         { label: "Umsatz der Firmen", vals: cv(IN + "umsatz"), fmt: U.eur, hi: "max" },
         { label: "Energie & Heizung", vals: cv(OUT + "energy"), fmt: U.eur, hi: "min" },
         { label: "Stromverkauf", vals: cv(IN + "energy"), fmt: U.eur },
         { label: "CO₂-Abgabe", vals: cv(OUT + "co2"), fmt: U.eur }
       ])),
-      sec.length ? U.sec(h, "Gehandelte Aktien nach Branche (Stück)", U.bars(h, sec)) : null);
+      sec.length ? U.sec(h, "Gehandelte Aktien nach Branche (Stück)", U.bars(h, sec)) : null,
+      S.h.seedSector ? U.sec(h, "Startdepots nach Branche", U.bars(h, Object.entries(S.h.seedSector).map(([s, v]) => ({ label: D.sectorName(s), value: v, color: D.sectorColor(s) })).sort((a, b) => b.value - a.value), U.eur)) : null);
   } });
   return U.tabs(h, list, start);
 }

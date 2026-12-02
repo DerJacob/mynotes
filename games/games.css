@@ -1016,6 +1016,21 @@ select.is-input { padding-right: 6px; }
 .wi-sbtns .btn { min-width: 34px; padding-left: 6px; padding-right: 6px; }
 .wi-own { min-width: 26px; text-align: center; font-weight: 700; }
 .wi-mnote { line-height: 1.4; }
+.wi-free { opacity: .8; }
+.wi-holder.maj { font-weight: 800; color: var(--text); }
+.wi-seedbtn { padding-left: 6px; padding-right: 6px; }
+.wi-seedbar { padding: 7px 11px; border-radius: 10px; background: rgba(91, 127, 181, .16); border: 1px solid rgba(91, 127, 181, .45); font-size: .86rem; }
+.wi-tkrow { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; padding: 2px 2px 8px 18px; font-size: .84rem; }
+.wi-taxbtn.seed { border-color: rgba(91, 127, 181, .55); }
+.wi-seed .wi-taxbtn small { grid-column: 1 / -1; }
+.wi-auto { display: flex; align-items: center; gap: 7px; font-size: .82rem; cursor: pointer; }
+.wi-auto small { color: var(--muted); }
+.wi-rtax { display: flex; justify-content: space-between; gap: 10px; font-size: .8rem; opacity: .85; }
+.wi-taxplan { display: flex; flex-direction: column; gap: 5px; }
+.wi-rating { display: flex; align-items: center; gap: 8px; font-size: .84rem; }
+.wi-rating b { display: inline-grid; place-items: center; min-width: 30px; height: 24px; border-radius: 6px; color: #fff; font-size: .82rem; }
+.wi-rating.rAA b { background: #2f9a48; } .wi-rating.rA b { background: #6aa84f; } .wi-rating.rB b { background: #e0a030; } .wi-rating.rC b { background: #d9534f; }
+.wi-holders b { display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
 ul.wi-news { margin: 4px 0 0; padding-left: 18px; font-size: .82rem; display: flex; flex-direction: column; gap: 3px; }
 .wi-bankgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 .wi-bankgrid > div { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
@@ -1032,7 +1047,8 @@ ul.wi-news { margin: 4px 0 0; padding-left: 18px; font-size: .82rem; display: fl
   .wi-bankgrid { grid-template-columns: 1fr; }
   .wi-srow { grid-template-columns: minmax(0, 1fr) 96px 80px; }
   .wi-sholders { grid-column: 1; }
-  .wi-sbtns { grid-column: 2 / -1; justify-content: flex-end; }
+  .wi-sbtns { grid-column: 2 / -1; justify-content: flex-end; flex-wrap: wrap; }
+  .wi-tkrow { padding-left: 4px; }
   .wi-scroll { max-height: 62vh; }
 }
 

@@ -5,10 +5,10 @@
 // Spielstand (über ctx.save):
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke), last (Einstellungen) }
 // =====================================================================
-import * as E from "./wirt-engine.js?v=2";
+import * as E from "./wirt-engine.js?v=3";
 import * as U from "./stats-ui.js?v=1";
 import { snapshot, pushHistory } from "./stats.js?v=1";
-import * as D from "./wirt-draw.js?v=1";
+import * as D from "./wirt-draw.js?v=2";
 import { createAudio } from "./insel-audio.js?v=6";
 import { ruleKit, splitNote, botTag, tidyBot } from "./rules-edit.js?v=1";
 
@@ -113,14 +113,16 @@ export function mount(root, ctx) {
       const T = G0 ? E.rentTable(G0, i) : { rows: f.rent, full: f.rent[0] * 2, k: 1 };
       const n = G0 ? (G0.houses[i] || 0) : -1, mono = G0 && o != null && E.hasMonopoly(G0, o, f.group), HA = (G0 || { rules: R }).rules.hotelAfter;
       body = h("div", { class: "mo-deed-b" },
-        G0 ? h("div", { class: "mo-dr small" }, h("span", null, "Kurs " + fmt(E.price(G0, f.group)) + " · " + E.CYCLE[G0.market.cycle].name), h("b", null, "×" + num(T.k))) : null,
+        G0 ? h("div", { class: "mo-dr small" }, h("span", null, "Stimmung " + Math.round(G0.market.idx[f.group]) + " · " + E.CYCLE[G0.market.cycle].name), h("b", null, "×" + num(Math.round(T.k * 100) / 100))) : null,
         dr("Miete", T.rows[0], n === 0 && !mono), R.doubleRent ? dr("… mit der ganzen Branche", T.full, n === 0 && mono) : null,
         [1, 2, 3, 4].filter(k => k <= HA).map(k => dr("mit " + k + " Ausbaustufe" + (k > 1 ? "n" : ""), T.rows[k], n === k)),
         dr("mit Konzernzentrale", T.rows[5], n > HA),
         h("div", { class: "mo-dsep" }),
         dr("Ausbau kostet", X.house, false, "small"),
         R.umsatz ? dr("Umsatz je Quartal", R.umsatz + " % der Miete", false, "small") : null,
-        dr("Hypothek", E.mortgageValue(i), false, "small"));
+        dr("Hypothek", E.mortgageValue(i), false, "small"),
+        G0 ? shareholders(G0, f.group, o) : null,
+        G0 && G0.rules.takeover && o != null ? dr("Übernahme (ab " + E.majority(G0) + " Aktien)", E.takeoverPrice(G0, i), false, "small") : null);
     } else if (f.t === "plant") {
       const X = E.PLANTS[f.plant];
       head = h("div", { class: "mo-deed-h plain" }, h("span", { class: "mo-deed-ic" }, PLANT_EMOJI[f.plant]), h("b", null, f.name));
@@ -145,6 +147,14 @@ export function mount(root, ctx) {
       G0 && o != null ? h("span", { class: "mo-deed-o" }, h("i", { class: "is-dot", style: { background: G0.players[o].color } }), G0.players[o].name + (G0.mortgaged[i] ? " · Hypothek" : "")) : G0 ? h("span", { class: "is-muted" }, "Bank") : null);
     return h("div", { class: "mo-deed wi-deed" + (opt.small ? " small" : "") + (G0 && G0.mortgaged[i] ? " mort" : "") }, head, body, foot);
   }
+  /** Aktionäre einer Branche als kleine Zeile */
+  function shareholders(G0, sec, owner) {
+    const list = G0.players.map((Q, q) => ({ Q, q, n: Q.bankrupt ? 0 : Q.shares[sec] || 0 })).filter(x => x.n);
+    if (!list.length || !G0.rules.profitShare) return null;
+    const r = E.cutRate(G0) * 100;
+    return h("div", { class: "mo-dr small wi-holders" }, h("span", null, "Aktionäre (je " + num(r) + " % der Miete)"),
+      h("b", null, list.map(x => h("span", { class: "wi-holder", title: x.Q.name + ": " + x.n + " Aktien" + (x.q === owner ? " (Eigentümer – behält seinen Anteil)" : " – bekommt " + num(r * x.n) + " % jeder Miete") }, h("i", { class: "is-dot", style: { background: x.Q.color } }), String(x.n)))));
+  }
   function eventCard(id) {
     const c = E.CARD_BY_ID[id], chance = id[0] === "c";
     return h("div", { class: "mo-ecard " + (chance ? "chance" : "chest wi-news") },
@@ -159,7 +169,8 @@ export function mount(root, ctx) {
       h("div", { class: "wi-rcard-h" }, "📊 Quartalsabrechnung"),
       h("div", { class: "wi-rcard-n" }, tokenCv(P.color, P.token, 22), h("b", null, P.name), h("small", null, "Runde " + r.round)),
       h("div", { class: "wi-rlist" }, r.items.filter(it => it.v).map(it => h("div", { class: "wi-rline" }, h("span", null, it.label), h("b", { class: it.v < 0 ? "neg" : "pos" }, signed(it.v))))),
-      h("div", { class: "wi-rsum" }, h("span", null, "Ergebnis"), h("b", { class: r.net < 0 ? "neg" : "pos" }, signed(r.net))));
+      h("div", { class: "wi-rsum" }, h("span", null, "Ergebnis"), h("b", { class: r.net < 0 ? "neg" : "pos" }, signed(r.net))),
+      r.profit != null ? h("div", { class: "wi-rtax" }, h("span", null, "Gewinn im Quartal " + signed(r.profit).replace("+", "")), h("b", null, r.tax ? "Gewinnsteuer " + fmt(r.tax) : "steuerfrei")) : null);
   }
   const chip = (i, G0) => h("span", { class: "mo-chip" + (G0 && G0.mortgaged[i] ? " mort" : ""), title: F[i].name + (G0 && G0.mortgaged[i] ? " (Hypothek)" : ""), style: { background: fieldColor(i) } },
     G0 && G0.houses[i] ? (G0.houses[i] > G0.rules.hotelAfter ? "K" : String(G0.houses[i])) : "");
@@ -189,9 +200,17 @@ export function mount(root, ctx) {
     out.push(R.market ? "Kurse ±" + R.volatility + " %" : "feste Kurse");
     if (R.divRate !== D0.divRate) out.push("Dividende " + R.divRate + " %");
     if (R.stockFee !== D0.stockFee) out.push("Börsengebühr " + R.stockFee + " %");
-    out.push(R.loans ? "Kredite bis " + R.loanLimit + " %" : "ohne Kredite");
+    if (R.seedMoney) out.push("Startdepot " + fmt(R.seedMoney));
+    out.push(R.shareCap + " Aktien je Branche");
+    if (R.profitShare) out.push("Gewinnbeteiligung " + num(Math.min(R.profitShare, 60 / R.shareCap)) + " % je Aktie");
+    out.push(R.takeover ? "Übernahme ab " + Math.max(Math.floor(R.shareCap / 2) + 1, Math.ceil(R.shareCap * R.takeoverQuota / 100)) + " Aktien" : "keine Übernahmen");
+    if (R.bankSale && R.auction) out.push("Bank versteigert ab Runde " + R.bankSale);
+    out.push(R.loans ? "Kredite bis " + R.loanLimit + " %" + (R.rating ? " nach Bonität" : "") : "ohne Kredite");
     out.push(R.energy ? (R.energyCost === 100 ? "Energiekosten" : "Energie ×" + num(R.energyCost / 100)) : "ohne Energiekosten");
-    out.push("Steuern " + R.incomeTax + " % / " + R.wealthTax + " %");
+    out.push(R.profitTax ? "Gewinnsteuer bis " + R.profitTax + " %" : "keine Gewinnsteuer");
+    out.push("Steuerfelder " + R.incomeTax + " % / " + R.wealthTax + " %");
+    if (R.rentLink !== 30) out.push("Miete folgt Stimmung " + R.rentLink + " %");
+    if (!R.estate) out.push("Pleite: alles an den Gläubiger");
     out.push(R.evasion ? "Tricksen (Prüfung " + R.auditBase + " %, Strafe ×" + num(R.penalty / 100) + ")" : "kein Tricksen");
     if (!R.advisor) out.push("ohne Steuerberater");
     if (!R.savings) out.push("keine Guthabenzinsen");
@@ -218,26 +237,37 @@ export function mount(root, ctx) {
       sec("Markt & Börse",
         chk("Konjunktur und Kurse bewegen sich", "market", "aus: alle Kurse bleiben bei 100"),
         n("Kursschwankung", "volatility", 0, 300, "Prozent – 100 ist normal"),
+        n("Miete folgt der Marktstimmung", "rentLink", 0, 100, "Prozent – 0: feste Mieten, 100: voll (höchstens ×1,35)"),
         n("Leitzins zu Beginn", "startRate", 0, 10, "Prozent"),
         n("Dividende", "divRate", 0, 20, "Prozent des Aktienwerts je Quartal"),
         n("Börsengebühr", "stockFee", 0, 20, "Prozent je Kauf oder Verkauf")),
+      sec("Aktien & Übernahmen",
+        n("Startdepot", "seedMoney", 0, 5000, "Euro nur für Aktien, ohne Gebühr – 0 = aus"),
+        n("Aktien je Branche", "shareCap", 8, 40, "mehr gibt es nicht"),
+        n("Gewinnbeteiligung je Aktie", "profitShare", 0, 5, "Prozent jeder Miete der Branche (alle Aktien zusammen höchstens 60 %)"),
+        chk("Feindliche Übernahme", "takeover", "mit genug Aktien eine Firma der Branche übernehmen"),
+        n("Nötiger Aktienanteil", "takeoverQuota", 51, 100, "Prozent – 75 = Dreiviertelmehrheit"),
+        n("Übernahmepreis", "takeoverPremium", 100, 300, "Prozent des Kaufpreises, geht an den Eigentümer")),
       sec("Bank",
         chk("Kredite", "loans", "Geld leihen, Zinsen zahlt man je Quartal"),
         n("Kreditrahmen", "loanLimit", 0, 100, "Prozent des Reinvermögens"),
         n("Zinsaufschlag", "loanSpread", 0, 20, "Prozentpunkte auf den Leitzins"),
+        chk("Bonität und Kreditklemme", "rating", "Zins steigt mit der Verschuldung, in der Krise kürzt die Bank den Rahmen"),
         n("Hypothekenzinsen", "interest", 0, 50, "Prozent beim Ablösen")),
       sec("Energie",
         chk("Energie- und Heizkosten", "energy", "Firmen verbrauchen Strom und Wärme, Kraftwerke erzeugen ihn"),
         n("Energiekosten", "energyCost", 0, 300, "Prozent – 100 ist normal")),
       sec("Steuern",
-        n("Einkommensteuer", "incomeTax", 0, 50, "Prozent von Bargeld und Aktien"),
-        n("Vermögensteuer", "wealthTax", 0, 20, "Prozent vom Vermögen"),
+        n("Gewinnsteuer (Spitzensatz)", "profitTax", 0, 60, "je Quartal: 200 € frei, dann der halbe Satz, ab 800 € mehr der volle Satz"),
+        n("Einkommensteuer (Feld)", "incomeTax", 0, 50, "Prozent von Bargeld und Aktien"),
+        n("Vermögensteuer (Feld)", "wealthTax", 0, 20, "Prozent vom Vermögen"),
         chk("Steuerberater", "advisor", "zahlt 70 % der Steuer plus 30 € Honorar"),
         chk("Tricksen erlaubt", "evasion", "weniger zahlen – mit Prüfungsrisiko"),
         n("Prüfungsrisiko", "auditBase", 0, 100, "Grundchance in Prozent, steigt mit dem Verdacht"),
         n("Strafe beim Auffliegen", "penalty", 100, 500, "Prozent der hinterzogenen Steuer")),
       sec("Kaufen, Ausbau & Miete",
         chk("Versteigerung", "auction", "wer nicht kauft, löst eine Versteigerung aus"),
+        n("Bank versteigert freie Firmen ab Runde", "bankSale", 0, 50, "nach jeder Runde eine – 0 = nie"),
         n("Firmen zu Beginn", "startDeeds", 0, 5, "zufällig, werden bezahlt (Kurzspiel)"),
         chk("Doppelte Miete mit der ganzen Branche", "doubleRent", "solange nicht ausgebaut ist"),
         chk("In U-Haft Miete kassieren", "rentInJail"),
@@ -250,7 +280,8 @@ export function mount(root, ctx) {
         n("Kaution", "jailFine", 0, 500),
         n("Versuche für einen Pasch", "jailTries", 1, 5),
         chk("Drei Pasche in Folge: U-Haft", "tripleJail")),
-      sec("Spielende",
+      sec("Pleite & Spielende",
+        chk("Insolvenzverfahren", "estate", "Gläubiger bekommen Geld (Quote), die Firmen werden versteigert – aus: alles geht an den Gläubiger"),
         sel("Das Spiel endet", "endMode", [["rounds", "nach einer Anzahl Runden"], ["bankrupt", "nach einer Anzahl Pleiten"], ["last", "wenn nur noch einer übrig ist"]]),
         n("Runden bis zum Ende", "endRounds", 4, 200, "dann gewinnt das größte Vermögen"),
         n("Pleiten bis zum Ende", "endBankrupt", 1, 5, "dann gewinnt das größte Vermögen"))
@@ -366,25 +397,30 @@ export function mount(root, ctx) {
         h("small", null, E.SECTOR_FIELDS[s].map(i => F[i].price).join(" / ") + " € · Ausbau " + E.SECTORS[s].house + " € · " + (E.SECTORS[s].beta >= 1.2 ? "schwankt stark mit der Konjunktur" : E.SECTORS[s].beta <= 0.4 ? "krisenfest" : "folgt der Konjunktur"))))),
       h("div", { class: "mo-grp" }, h("span", { class: "mo-grpc", style: { background: "#3d4b5c" } }), h("span", null, "🏭 🔥 ☀️ 🌬️ Vier Kraftwerke"), h("small", null, "je 200 € · Miete 25–200 € mal Energiepreis · liefern Strom für deine Firmen")),
       h("div", { class: "mo-grp" }, h("span", { class: "mo-grpc", style: { background: "#8f9aa3" } }), h("span", null, "⚡ Stadtwerke und ♨️ Fernwärme"), h("small", null, "je 150 € · 4× bzw. 10× Würfel · verdienen an den Energiekosten mit")),
+      h("div", { class: "mo-grp" }, h("span", { class: "mo-grpc", style: { background: "#5b7fb5" } }), h("span", null, "💼 Aktien als Beteiligung"), h("small", null, "Startdepot für jeden · begrenzte Aktien je Branche · Gewinnbeteiligung an jeder Miete · feindliche Übernahme mit genug Aktien")),
       h("div", { class: "mo-matcards" }, eventCard("n2"), eventCard("c3"), deedCard(34, null, { small: true })));
   }
   function howTo(R) {
     const li = (...t) => h("li", null, ...t);
+    const maj = Math.max(Math.floor(R.shareCap / 2) + 1, Math.ceil(R.shareCap * R.takeoverQuota / 100)), cut = Math.min(R.profitShare, 60 / R.shareCap);
     return h("details", { class: "is-card is-howto" },
       h("summary", null, "So wird gespielt (Kurzregeln)"),
       h("ul", null,
-        li(h("b", null, "Ziel: "), R.endMode === "last" ? "Als Letzter übrig bleiben – alle anderen sind pleite." : "Am Ende das größte Vermögen haben: Geld, Aktien, Firmen und Ausbau zum Kaufpreis, minus Kredit. " + (R.endMode === "rounds" ? "Das Spiel dauert " + R.endRounds + " Runden." : "")),
-        li(h("b", null, "Dein Zug: "), "Würfeln, vorrücken, kaufen – wie bei Monopoly. Bei einem Pasch noch einmal" + (R.tripleJail ? ", beim dritten Pasch in Folge geht es in U-Haft." : ".")),
-        li(h("b", null, "Branchen und Kurse: "), "Jede Firma gehört zu einer von acht Branchen. Nach jeder Runde bewegen sich die Kurse – je nach Konjunktur, Zufall und Schlagzeilen. Die Miete einer Firma ist die Tabellenmiete mal Kurs/100 mal Konjunktur. Tech schwankt stark, Pharma und Handwerk sind krisenfest."),
+        li(h("b", null, "Ziel: "), R.endMode === "last" ? "Als Letzter übrig bleiben – alle anderen sind pleite." : "Am Ende das größte Vermögen haben: Geld, Aktien, Startdepot, Firmen und Ausbau zum Kaufpreis, minus Kredit. " + (R.endMode === "rounds" ? "Das Spiel dauert " + R.endRounds + " Runden." : "")),
+        li(h("b", null, "Dein Zug: "), "Würfeln, vorrücken, kaufen – wie bei Monopoly. Bei einem Pasch noch einmal" + (R.tripleJail ? ", beim dritten Pasch in Folge geht es in U-Haft." : ".") + (R.bankSale && R.auction ? " Ab Runde " + R.bankSale + " versteigert die Bank nach jeder Runde eine freie Firma – alle dürfen mitbieten." : "")),
+        li(h("b", null, "Branchen, Stimmung, Kurse: "), "Jede Firma gehört zu einer von acht Branchen. Nach jeder Runde bewegt sich die Marktstimmung jeder Branche – je nach Konjunktur, Zufall und Schlagzeilen. Die Miete folgt der Stimmung gedämpft (" + R.rentLink + " %, höchstens ×1,35) und der Konjunktur. Der Aktienkurs ist Stimmung mal Substanz: Jede Ausbaustufe der Branche bringt +4 %, eine Branche in einer Hand +10 %."),
         li(h("b", null, "Konjunktur und Leitzins: "), "Krise, Abschwung, Normal oder Boom verändern Mieten, Gehalt und Dividenden. Die Zentralbank senkt in der Krise den Leitzins und erhöht ihn im Boom."),
-        li(h("b", null, "Quartalsabrechnung: "), "Jedes Mal, wenn du über den Quartalsbeginn ziehst: Gehalt (" + fmt(R.salary) + " mal Konjunktur), Dividenden auf deine Aktien, " + (R.savings ? "Guthabenzinsen, " : "") + (R.umsatz ? "Umsatz deiner Firmen (" + R.umsatz + " % der Miete), " : "") + (R.energy ? "minus Energie- und Heizkosten, CO₂-Abgabe " : "") + (R.loans ? "und Kreditzinsen." : ".")),
+        li(h("b", null, "Quartalsabrechnung: "), "Jedes Mal, wenn du über den Quartalsbeginn ziehst: Gehalt (" + fmt(R.salary) + " mal Konjunktur), Dividenden, " + (R.savings ? "Guthabenzinsen, " : "") + (R.umsatz ? "Umsatz deiner Firmen (" + R.umsatz + " % der Miete), " : "") + (R.energy ? "minus Energie- und Heizkosten, CO₂-Abgabe " : "") + (R.loans ? "und Kreditzinsen." : ".")),
+        R.profitTax ? li(h("b", null, "Gewinnsteuer: "), "Danach kommt die Steuererklärung für das Quartal. Gewinn = Mieten und Gewinnbeteiligungen seit der letzten Abrechnung plus das Abrechnungsergebnis. 200 € sind frei, die nächsten 800 € kosten " + num(R.profitTax / 2) + " %, alles darüber " + R.profitTax + " %. Wer viel kassiert, zahlt also deutlich mehr.") : null,
         R.energy ? li(h("b", null, "Energie: "), "Jede Firma braucht Strom und Wärme – eine Einheit plus eine je Ausbaustufe. Im Winter wird fast doppelt so viel geheizt. Eigene Kraftwerke liefern Strom: Kohle und Gas immer gleich (mit CO₂-Abgabe), Solar vor allem im Sommer, Wind im Herbst und Winter. Überschuss wird verkauft.") : null,
-        li(h("b", null, "Börse: "), "In deinem Zug kannst du Aktien der acht Branchen kaufen und verkaufen (Gebühr " + R.stockFee + " %). Sie zahlen Dividende und zählen zum Vermögen. Auf dem Börsenparkett gibt es eine Sonderdividende."),
-        R.loans ? li(h("b", null, "Bank: "), "Leihe dir bis zu " + R.loanLimit + " % deines Reinvermögens. Zinsen: Leitzins + " + R.loanSpread + " Punkte je Quartal. Hypotheken gibt es wie gewohnt (halber Preis, " + R.interest + " % Zinsen beim Ablösen).") : null,
-        li(h("b", null, "Steuern: "), "Einkommensteuer: " + R.incomeTax + " % von Bargeld und Aktien. Vermögensteuer: " + R.wealthTax + " % des Vermögens." + (R.advisor ? " Ein Steuerberater senkt die Steuer legal auf 70 % (plus 30 € Honorar)." : "") + (R.evasion ? " Wer trickst, zahlt nur 30 % – fliegt es auf, muss das Hinterzogene mit Strafe (×" + num(R.penalty / 100) + ") nachgezahlt werden, ab 300 € geht es in U-Haft. Gefahr droht sofort (" + R.auditBase + " % plus Verdacht), bei Betriebsprüfungen, Razzien und auf dem Feld Steuerfahndung. Nach zwei Quartalen ist es verjährt." : "")),
-        li(h("b", null, "Ausbauen: "), "Mit allen Firmen einer Branche (ohne Hypothek) baust du Ausbaustufen" + (R.evenBuild ? " – gleichmäßig" : "") + ", nach " + R.hotelAfter + " Stufen die Konzernzentrale. Ausbau steigert Mieten, Umsatz – und den Energiebedarf."),
+        li(h("b", null, "Aktien: "), "Je Branche gibt es nur " + R.shareCap + " Aktien. " + (cut ? "Jede bringt dir " + num(cut) + " % jeder Miete, die in der Branche gezahlt wird (Gewinnbeteiligung) – landest du selbst dort, zahlst du deinen Anteil einfach nicht. " : "") + "Dazu Dividende je Quartal, auf dem Börsenparkett eine Sonderdividende. Handeln kostet " + R.stockFee + " % Gebühr."),
+        R.seedMoney ? li(h("b", null, "Startdepot: "), "Jeder bekommt " + fmt(R.seedMoney) + " nur für Aktien (ohne Gebühr). Vor dem ersten Wurf wählst du: selbst anlegen, alles in die Branche deiner ersten Firma oder halb und halb auf die ersten zwei Branchen. Kaufst du z. B. zuerst die Bäckerei, wird das Depot zu Handwerk-Aktien.") : null,
+        R.takeover ? li(h("b", null, "Feindliche Übernahme: "), "Mit " + maj + " von " + R.shareCap + " Aktien einer Branche kannst du eine Firma dieser Branche übernehmen – einmal pro Zug, für " + R.takeoverPremium + " % ihres Preises, das Geld bekommt der Eigentümer. Geschützt sind ganze Branchen und Firmen mit Hypothek. Schutz: selbst genug Aktien halten (" + (R.shareCap - maj + 1) + " reichen zum Blockieren).") : null,
+        R.loans ? li(h("b", null, "Bank: "), "Leihe dir bis zu " + R.loanLimit + " % deines Reinvermögens. Zinsen: Leitzins + " + R.loanSpread + " Punkte je Quartal" + (R.rating ? ", dazu ein Aufschlag nach Bonität (AA +0, A +1, B +3, C +6 – je höher der Kreditanteil, desto teurer). In der Krise leiht die Bank nur 60 %, im Abschwung 80 % – liegt dein Kredit dann über dem Rahmen, kündigt sie bei der Abrechnung die Hälfte der Überziehung." : ".") + " Hypotheken: halber Preis, " + R.interest + " % Zinsen beim Ablösen.") : null,
+        li(h("b", null, "Steuerfelder: "), "Einkommensteuer: " + R.incomeTax + " % von Bargeld und Aktien. Vermögensteuer: " + R.wealthTax + " % des Vermögens." + (R.advisor ? " Ein Steuerberater senkt jede Steuer legal auf 70 % (plus 30 € Honorar)." : "") + (R.evasion ? " Wer trickst, zahlt nur 30 % – fliegt es auf, muss das Hinterzogene mit Strafe (×" + num(R.penalty / 100) + ") nachgezahlt werden, ab 300 € geht es in U-Haft. Gefahr droht sofort (" + R.auditBase + " % plus Verdacht), bei Betriebsprüfungen, Razzien und auf dem Feld Steuerfahndung. Nach zwei Quartalen ist es verjährt." : "")),
+        li(h("b", null, "Ausbauen: "), "Mit allen Firmen einer Branche (ohne Hypothek) baust du Ausbaustufen" + (R.evenBuild ? " – gleichmäßig" : "") + ", nach " + R.hotelAfter + " Stufen die Konzernzentrale. Ausbau steigert Mieten, Umsatz, den Aktienkurs – und den Energiebedarf."),
         li(h("b", null, "U-Haft: "), "Zahle " + fmt(R.jailFine) + " Kaution, nutze eine Anwalt-Karte oder versuche einen Pasch."),
-        li(h("b", null, "Pleite: "), "Reicht das Geld nicht: Aktien verkaufen, Kredit aufnehmen, Ausbau zurückbauen, Hypotheken – oder mit dem Gläubiger über die Schulden verhandeln. Sonst bist du pleite."),
+        li(h("b", null, "Pleite: "), "Reicht das Geld nicht: Aktien verkaufen, Kredit aufnehmen, Ausbau zurückbauen, Hypotheken – oder mit dem Gläubiger über die Schulden verhandeln. " + (R.estate ? "Sonst kommt das Insolvenzverfahren: Aktien, Depot und Ausbau werden verkauft, das Geld geht an die Gläubiger (Quote), die Firmen werden versteigert – auch der Erlös geht an die Gläubiger." : "Sonst bist du pleite und alles geht an den Gläubiger.")),
         li(h("b", null, "Bedienung: "), "Feld antippen = Besitzkarte. Markt in der Mitte antippen = Börse. Leertaste oder R = würfeln, Enter = Zug beenden. Mausrad oder zwei Finger = zoomen.")),
       h("div", { class: "is-muted is-small" }, "Eigene Variante für den privaten Gebrauch, angelehnt an das Brettspiel „Monopoly“ (Hasbro). Brett, Karten und Wirtschaftsregeln sind selbst ausgedacht."));
   }
@@ -727,6 +763,11 @@ export function mount(root, ctx) {
             else flyMoney(plPt(e.p), bankPt(), "−" + fmt(-e.amount), "#6a4fa8", d, () => { bump(plEl(e.p)); audio.play("coins"); });
             break;
           case "shares": setTimeout(() => { audio.play("coins"); bump(plEl(e.p)); }, d); break;
+          case "seed": setTimeout(() => { audio.play("coins"); bump(plEl(e.p)); toast("💼 " + G.players[e.p].name + ": Startdepot → " + e.n + " " + E.SECTORS[e.sector].name + "-Aktie" + (e.n === 1 ? "" : "n")); }, d); if (on) d += 300; break;
+          case "takeover": setTimeout(() => { audio.play("gavel"); anim.hl.set(e.field, performance.now() + 1800); dirty = true; bump(plEl(e.p)); bump(plEl(e.from)); toast("🦈 " + G.players[e.p].name + " übernimmt " + F[e.field].name + " von " + G.players[e.from].name + "!", true); }, d); d += on ? 700 : 0; break;
+          case "loancall": setTimeout(() => { toast("🏦 Kreditkündigung: " + G.players[e.p].name + " muss " + fmt(e.amount) + " zurückzahlen.", true); audio.play("error"); }, d); break;
+          case "bankSale": setTimeout(() => { audio.play("horn"); anim.hl.set(e.field, performance.now() + 1600); dirty = true; toast("🔨 Die Bank versteigert " + F[e.field].name + "."); }, d); d += on ? 400 : 0; break;
+          case "taxAuto": if (!G.players[e.p].bot) toast(e.mode ? "Steuerstrategie gespeichert: " + { honest: "immer ehrlich", advisor: "immer mit Steuerberater", evade: "immer tricksen" }[e.mode] + "." : "Steuerstrategie: Es wird wieder jedes Mal gefragt."); break;
           case "evade": setTimeout(() => audio.play("soft"), d); d += on ? 500 : 0; break;
           case "escaped": setTimeout(() => toast("😅 " + G.players[e.p].name + ": Nicht aufgeflogen – vorerst."), d); break;
           case "caught": setTimeout(() => { toast("🚨 " + G.players[e.p].name + " fliegt auf! Nachzahlung " + fmt(e.amount), true); audio.play("error"); bump(plEl(e.p)); }, d); d += on ? 900 : 0; break;
@@ -873,6 +914,7 @@ export function mount(root, ctx) {
             P.bankrupt ? null : h("div", { class: "mo-props" }, groups.map(l => h("span", { class: "mo-pgrp" }, l.map(i => chip(i, G))))),
             P.bankrupt ? null : h("div", { class: "is-pl-stats wi-stats" },
               sv ? h("span", { title: "Aktien" }, "📈 " + fmt(sv)) : null,
+              P.seed ? h("span", { title: "Startdepot – nur für Aktien" + (P.seedMode === "split" ? " (halb und halb auf die ersten zwei Branchen)" : P.seedMode === "manual" ? " (selbst anlegen)" : " (geht in die Branche der ersten Firma)") }, "💼 " + fmt(P.seed)) : null,
               P.loan ? h("span", { title: "Kredit" }, "🏦 −" + fmt(P.loan)) : null,
               b.houses ? h("span", { title: "Ausbaustufen" }, "🏢 " + b.houses) : null,
               b.hotels ? h("span", { title: "Konzernzentralen" }, "🏙️ " + b.hotels) : null,
@@ -904,6 +946,7 @@ export function mount(root, ctx) {
             h("div", { class: "is-row is-wrap" },
               btn("Kaution (" + fmt(R.jailFine) + ")", () => humanAct({ type: "jailPay" }), "btn ghost", { disabled: P.money < R.jailFine }),
               P.cards.length ? btn("⚖️ Anwalt einschalten", () => humanAct({ type: "jailCard" }), "btn ghost") : null));
+          if (P.seed && !P.seedMode) put(box, seedBox(p));
           put(box, btn(P.jail ? "🎲 Pasch versuchen" : "🎲 Würfeln", () => humanAct({ type: "roll" }), "btn is-big"), manageBtns(p, G.phase));
           break;
         case "buy": {
@@ -927,7 +970,7 @@ export function mount(root, ctx) {
             liq < d.amount ? h("div", { class: "is-warn" }, "Selbst mit allem reicht es nicht. Vielleicht hilft noch ein Handel – sonst bleibt nur der Bankrott.") : null,
             d.to != null ? btn("🤝 Mit " + G.players[d.to].name + " über die Schulden verhandeln", () => openUser("trade"), "btn") : null,
             manageBtns(p, G.phase),
-            btn("Bankrott erklären", () => { if (confirm("Wirklich aufgeben? Dein Besitz geht an " + (d.to != null ? G.players[d.to].name : "die Bank") + ".")) humanAct({ type: "bankrupt" }); }, "btn ghost mo-danger"));
+            btn("Bankrott erklären", () => { if (confirm(G.rules.estate ? "Wirklich Insolvenz anmelden? Aktien und Ausbau werden verkauft, das Geld bekommen die Gläubiger, deine Firmen werden versteigert." : "Wirklich aufgeben? Dein Besitz geht an " + (d.to != null ? G.players[d.to].name : "die Bank") + ".")) humanAct({ type: "bankrupt" }); }, "btn ghost mo-danger"));
           break;
         }
         case "post":
@@ -936,22 +979,37 @@ export function mount(root, ctx) {
         case "offer": put(box, h("div", { class: "is-hand-h" }, "Handelsangebot"), h("div", { class: "is-muted is-small" }, "Siehe Fenster.")); break;
       }
     }
+    /** Startdepot: Wohin sollen die Aktien gehen? */
+    function seedBox(p) {
+      const P = G.players[p];
+      const opt = (icon, label, sub, mode, then) => h("button", { class: "wi-taxbtn seed", type: "button", onclick: () => { if (humanAct({ type: "seedMode", mode }) && then) then(); } },
+        h("span", { class: "wi-taxl" }, icon + " " + label), h("small", null, sub));
+      return h("div", { class: "wi-tax wi-seed" },
+        h("div", { class: "is-hand-h" }, "💼 Dein Startdepot: " + fmt(P.seed)),
+        h("div", { class: "is-muted is-small" }, "Geld nur für Aktien, ohne Gebühr. Wie willst du es anlegen? Wählst du nichts, geht es in die Branche deiner ersten Firma."),
+        opt("🏭", "In meine erste Firma", "Kaufst du z. B. zuerst die Bäckerei, wird alles zu Handwerk-Aktien.", "first"),
+        opt("✂️", "Halb und halb", "Je die Hälfte in die Branchen deiner ersten zwei Firmen.", "split"),
+        opt("📈", "Selbst anlegen", "Öffnet die Börse – verteile das Depot, wie du willst.", "manual", () => openUser("market")));
+    }
     /** Steuer-Entscheidung */
     function taxBox(p) {
-      const T = G.tax, f = F[T.field], P = G.players[p], R = E.rulesOf(G, p), opts = E.taxOptions(G, p, T.due);
+      const T = G.tax, P = G.players[p], R = E.rulesOf(G, p), opts = E.taxOptions(G, p, T.due), profit = T.kind === "profit";
       const box = h("div", { class: "wi-tax" });
-      put(box, h("div", { class: "is-hand-h" }, "🧾 " + f.name + ": " + fmt(T.due)),
-        h("div", { class: "is-muted is-small" }, f.key === "income" ? R.incomeTax + " % von Bargeld und Aktien (mindestens 50 €)." : R.wealthTax + " % deines Vermögens (mindestens 75 €)."));
+      const autoChk = h("input", { type: "checkbox" });
+      put(box, h("div", { class: "is-hand-h" }, "🧾 " + (profit ? "Gewinnsteuer" : F[T.field].name) + ": " + fmt(T.due)),
+        h("div", { class: "is-muted is-small" }, profit ? "Gewinn im letzten Quartal: " + fmt(T.profit) + ". 200 € sind frei, die nächsten 800 € kosten " + num(R.profitTax / 2) + " %, alles darüber " + R.profitTax + " %."
+          : F[T.field].key === "income" ? R.incomeTax + " % von Bargeld und Aktien (mindestens 50 €)." : R.wealthTax + " % deines Vermögens (mindestens 75 €)."));
       for (const o of opts) {
         const desc = o.mode === "honest" ? "Kein Risiko." : o.mode === "advisor" ? "Legal gespart: " + fmt(T.due - o.pay) + "." :
           "Spart " + fmt(T.due - o.pay) + ". Risiko, sofort erwischt zu werden: " + o.risk + " %. Fliegt es auf, zahlst du das Hinterzogene ×" + num(R.penalty / 100) + " nach" + (P.evaded + T.due - o.pay >= 300 ? " und musst in U-Haft" : "") + ".";
-        box.appendChild(h("button", { class: "wi-taxbtn " + o.mode, type: "button", onclick: () => humanAct({ type: "tax", mode: o.mode }) },
+        box.appendChild(h("button", { class: "wi-taxbtn " + o.mode, type: "button", onclick: () => humanAct({ type: "tax", mode: o.mode, auto: autoChk.checked }) },
           h("span", { class: "wi-taxl" }, { honest: "😇 ", advisor: "🧮 ", evade: "🕵️ " }[o.mode] + o.label),
           h("b", null, fmt(o.pay)),
           h("small", null, desc)));
       }
       if (P.evaded > 0 || P.suspicion > 0) box.appendChild(h("div", { class: "is-muted is-small" }, (P.evaded > 0 ? "Bisher hinterzogen: " + fmt(P.evaded) + ". " : "") + "Verdacht beim Finanzamt: " + Math.round(P.suspicion) + "."));
       if (P.money < T.due) box.appendChild(h("div", { class: "is-warn" }, "Du hast nur " + fmt(P.money) + " – den Rest musst du danach beschaffen."));
+      box.appendChild(h("label", { class: "is-check wi-auto" }, autoChk, h("span", null, "Künftig immer so entscheiden", h("small", null, " (ändern unter 🏦 Bank)"))));
       return box;
     }
     function renderSheet() {
@@ -985,10 +1043,15 @@ export function mount(root, ctx) {
         put(infoEl, deedCard(i, G));
         const m = mgr();
         if (m != null && G.owner[i] === m) put(infoEl, manageRow(i, m));
+        else if (m != null && f.t === "company" && G.owner[i] != null && G.rules.takeover && !G.players[m].bot && (G.players[m].shares[f.group] || 0) > 0) {
+          const err = E.takeoverError(G, m, i);
+          put(infoEl, h("div", { class: "mo-mrow" }, btn("🦈 Übernehmen (" + fmt(E.takeoverPrice(G, i)) + ")", () => { if (humanAct({ type: "takeover", field: i })) renderInfo(); }, "btn sm", { disabled: !!err, title: err || "" }),
+            err ? h("small", { class: "is-muted" }, err) : null));
+        }
       } else {
         const C = E.CYCLE[M.cycle];
         const txt = {
-          go: "Quartalsbeginn: Wer hier vorbeizieht, bekommt die Quartalsabrechnung – Gehalt (" + fmt(R.salary) + " × " + num(C.salary) + " im " + C.name + "), Dividenden, Zinsen, Umsatz, minus Energie, CO₂ und Kreditzinsen.",
+          go: "Quartalsbeginn: Wer hier vorbeizieht, bekommt die Quartalsabrechnung – Gehalt (" + fmt(R.salary) + " × " + num(C.salary) + " im " + C.name + "), Dividenden, Zinsen, Umsatz, minus Energie, CO₂ und Kreditzinsen." + (R.profitTax ? " Danach kommt die Steuererklärung (Gewinnsteuer bis " + R.profitTax + " %)." : ""),
           jail: "U-Haft: Hier sitzt, wer erwischt wurde. Alle anderen sind nur zu Besuch.",
           park: "Börsenparkett: Wer hier landet, bekommt eine Sonderdividende auf seine Aktien (" + R.divRate + " % × " + num(C.div) + ").",
           gotojail: "Steuerfahndung: Direkt in U-Haft. Wer Steuern hinterzogen hat, fliegt hier sicher auf.",
@@ -1052,35 +1115,47 @@ export function mount(root, ctx) {
     function marketModal(box) {
       const p = mgr(), M = G.market, R = G.rules, C = E.CYCLE[M.cycle], S = E.SEASONS[M.season], P = p != null ? G.players[p] : null;
       const Rp = p != null ? E.rulesOf(G, p) : R, sellOnly = G.phase === "debt";
-      mHead(box, "📈 Börse & Markt", P ? P.name + " · Bargeld " + fmt(P.money) + " · Aktien " + fmt(E.shareValue(G, p)) + " · Gebühr " + Rp.stockFee + " %" + (sellOnly ? " · in Geldnot nur Verkauf" : "") : "Handeln kannst du in deinem eigenen Zug.");
+      mHead(box, "📈 Börse & Markt", P ? P.name + " · Bargeld " + fmt(P.money) + " · Aktien " + fmt(E.shareValue(G, p)) + (P.seed ? " · 💼 Depot " + fmt(P.seed) : "") + " · Gebühr " + Rp.stockFee + " %" + (sellOnly ? " · in Geldnot nur Verkauf" : "") : "Handeln kannst du in deinem eigenen Zug.");
       const tile = (icon, label, value, sub, col) => h("div", { class: "wi-mtile" }, h("small", null, label), h("b", { style: col ? { color: col } : null }, icon + " " + value), sub ? h("span", null, sub) : null);
       const unit = M.energy / 14 * Rp.energyCost / 100;
       const tiles = h("div", { class: "wi-mtiles" },
         tile(C.icon, "Konjunktur", C.name, "Mieten ×" + num(C.rent) + " · Gehalt ×" + num(C.salary) + " · Dividende ×" + num(C.div), C.color),
         tile(S.icon, "Jahreszeit", S.name, "Heizbedarf ×" + num(S.heat)),
-        tile("🏦", "Leitzins", num(M.rate) + " %", "Guthaben " + num(E.savingsRate(G)) + " % · Kredit " + num(M.rate + Rp.loanSpread) + " % je Quartal"),
+        tile("🏦", "Leitzins", num(M.rate) + " %", "Guthaben " + num(E.savingsRate(G)) + " % · Kredit ab " + num(M.rate + Rp.loanSpread) + " % je Quartal"),
         tile("⚡", "Energiepreis", num(Math.round(M.energy)), "≈ " + num(Math.round(unit * 10) / 10) + " € je Einheit"),
         tile("🏭", "CO₂-Preis", fmt(M.co2), "je Einheit Kohlestrom"));
-      const rows = h("div", { class: "wi-stocks" });
+      const rows = h("div", { class: "wi-stocks" }), maj = E.majority(G), cut = E.cutRate(G) * 100;
       for (const s of E.SECTOR_ORDER) {
-        const X = E.SECTORS[s], pr = E.price(G, s), ch = E.change(G, s), own = P ? (P.shares[s] || 0) : 0;
+        const X = E.SECTORS[s], pr = E.price(G, s), ch = E.change(G, s), own = P ? (P.shares[s] || 0) : 0, free = E.sharesFree(G, s);
         const deal = n => { if (humanAct({ type: "stock", sector: s, n })) audio.play("click"); };
+        const seedIn = n => { if (humanAct({ type: "seedInvest", sector: s, n })) audio.play("coins"); };
+        const seedOk = P && P.seed >= pr && free > 0;
         const tradeEl = P ? h("div", { class: "wi-sbtns" },
           btn("−10", () => deal(-Math.min(10, own)), "btn ghost sm", { disabled: own < 1, title: "bis zu 10 verkaufen" }),
           btn("−1", () => deal(-1), "btn ghost sm", { disabled: own < 1 }),
           h("span", { class: "wi-own", title: "deine Aktien" }, String(own)),
-          btn("+1", () => deal(1), "btn ghost sm", { disabled: sellOnly || !!E.stockError(G, p, s, 1) }),
-          btn("+10", () => deal(10), "btn ghost sm", { disabled: sellOnly || !!E.stockError(G, p, s, 10) })) : null;
-        const holders = G.players.map((Q, q) => Q.shares[s] && !Q.bankrupt ? h("span", { class: "wi-holder", title: Q.name + ": " + Q.shares[s] + " Aktien" }, h("i", { class: "is-dot", style: { background: Q.color } }), String(Q.shares[s])) : null);
+          btn("+1", () => deal(1), "btn ghost sm", { disabled: sellOnly || !!E.stockError(G, p, s, 1), title: E.stockError(G, p, s, 1) || "eine Aktie kaufen" }),
+          btn("+5", () => deal(Math.min(5, free)), "btn ghost sm", { disabled: sellOnly || free < 1 || !!E.stockError(G, p, s, Math.min(5, free)), title: "bis zu 5 kaufen" }),
+          P.seed ? btn("💼+1", () => seedIn(1), "btn sm wi-seedbtn", { disabled: !seedOk, title: "eine Aktie aus dem Startdepot (ohne Gebühr)" }) : null,
+          P.seed ? btn("💼 Rest", () => seedIn(0), "btn sm wi-seedbtn", { disabled: !seedOk, title: "so viel wie möglich aus dem Startdepot" }) : null) : null;
+        const holders = G.players.map((Q, q) => Q.shares[s] && !Q.bankrupt ? h("span", { class: "wi-holder" + (Q.shares[s] >= maj ? " maj" : ""), title: Q.name + ": " + Q.shares[s] + " Aktien" + (Q.shares[s] >= maj ? " – kann übernehmen" : "") }, h("i", { class: "is-dot", style: { background: Q.color } }), String(Q.shares[s])) : null);
         rows.appendChild(h("div", { class: "wi-srow" },
-          h("span", { class: "wi-sname" }, h("span", { class: "mo-chip", style: { background: X.color } }), " " + X.icon + " " + X.name, h("small", null, X.beta >= 1.2 ? "schwankt stark" : X.beta <= 0.4 ? "krisenfest" : "konjunkturabhängig")),
+          h("span", { class: "wi-sname" }, h("span", { class: "mo-chip", style: { background: X.color } }), " " + X.icon + " " + X.name, h("small", null, (X.beta >= 1.2 ? "schwankt stark" : X.beta <= 0.4 ? "krisenfest" : "konjunkturabhängig") + " · Stimmung\u00a0" + Math.round(M.idx[s]))),
           sparkSvg(M.hist[s], 96, 26, ch >= 0 ? "#2f9a48" : "#d9534f"),
           h("span", { class: "wi-sprice" }, h("b", null, fmt(pr)), h("small", { class: ch >= 0 ? "pos" : "neg" }, pctS(ch))),
-          h("span", { class: "wi-sholders" }, holders),
+          h("span", { class: "wi-sholders" }, holders, h("span", { class: "wi-free", title: "noch bei der Bank" }, "🏦 " + free + "/" + G.rules.shareCap)),
           tradeEl));
+        // Übernahme möglich?
+        if (P && G.rules.takeover && own >= maj && !sellOnly) {
+          const targets = E.SECTOR_FIELDS[s].filter(i => G.owner[i] != null && G.owner[i] !== p);
+          if (targets.length) rows.appendChild(h("div", { class: "wi-tkrow" }, h("span", null, "🦈 Übernehmen:"),
+            targets.map(i => { const err = E.takeoverError(G, p, i); return btn(F[i].name + " (" + fmt(E.takeoverPrice(G, i)) + ")", () => { if (humanAct({ type: "takeover", field: i })) audio.play("click"); }, "btn sm", { disabled: !!err, title: err || "von " + G.players[G.owner[i]].name + " übernehmen" }); })));
+        }
       }
-      put(box, h("div", { class: "wi-scroll" }, tiles, rows,
-        h("div", { class: "is-muted is-small wi-mnote" }, "Kurse ändern sich nach jeder Runde: Konjunktur (je nach Branche stärker oder schwächer), Zufall und Ausbau in der Branche. Schlagzeilen wirken sofort. Der Kurs bestimmt auch die Mieten der Firmen. Dividende: " + Rp.divRate + " % des Aktienwerts je Quartal × Konjunktur."),
+      put(box, h("div", { class: "wi-scroll" }, tiles,
+        P && P.seed ? h("div", { class: "wi-seedbar" }, "💼 Startdepot: ", h("b", null, fmt(P.seed)), " – mit „💼“ ohne Gebühr in Aktien anlegen." + (P.seedMode === "first" || !P.seedMode ? " Sonst geht es in die Branche deiner ersten Firma." : P.seedMode === "split" ? " Sonst halb und halb in die Branchen deiner ersten zwei Firmen." : "")) : null,
+        rows,
+        h("div", { class: "is-muted is-small wi-mnote" }, "Je Branche gibt es " + G.rules.shareCap + " Aktien. " + (cut ? "Jede bringt " + num(cut) + " % jeder Miete in der Branche (Gewinnbeteiligung) – landest du selbst dort, zahlst du deinen Anteil nicht. " : "") + (G.rules.takeover ? "Mit " + maj + " Aktien kannst du eine Firma der Branche übernehmen (" + G.rules.takeoverPremium + " % des Preises, geschützt: ganze Branchen und Hypotheken). " : "") + "Kurs = Marktstimmung × Substanz (+4 % je Ausbaustufe, +10 % für eine Branche in einer Hand). Die Miete folgt der Stimmung gedämpft. Dividende: " + Rp.divRate + " % des Aktienwerts je Quartal × Konjunktur."),
         M.news.length ? h("div", null, h("div", { class: "is-sub" }, "📰 Letzte Schlagzeilen"), h("ul", { class: "wi-news" }, M.news.slice(0, 4).map(id => h("li", null, E.CARD_BY_ID[id].text)))) : null),
         h("div", { class: "is-row is-end" }, closeBtn()));
     }
@@ -1095,6 +1170,7 @@ export function mount(root, ctx) {
       const bal = h("div", { class: "wi-bal" },
         h("div", { class: "wi-bline" }, h("span", null, "💶 Bargeld"), h("b", null, fmt(P.money))),
         h("div", { class: "wi-bline" }, h("span", null, "📈 Aktien"), h("b", null, fmt(sv))),
+        P.seed ? h("div", { class: "wi-bline" }, h("span", null, "💼 Startdepot"), h("b", null, fmt(P.seed))) : null,
         h("div", { class: "wi-bline" }, h("span", null, "🏢 Firmen & Kraftwerke"), h("b", null, fmt(props))),
         build ? h("div", { class: "wi-bline" }, h("span", null, "🏗️ Ausbau"), h("b", null, fmt(build))) : null,
         P.loan ? h("div", { class: "wi-bline neg" }, h("span", null, "🏦 Kredit"), h("b", null, "−" + fmt(P.loan))) : null,
@@ -1103,8 +1179,11 @@ export function mount(root, ctx) {
       const loanEl = h("div", { class: "wi-loan" });
       if (R.loans) {
         const room = E.loanRoom(G, p), rate = E.loanRate(G, p), debt = G.phase === "debt";
+        const rt = E.ratingOf(G, p), cyc = E.CREDIT_CYCLE[M.cycle];
         put(loanEl, h("div", { class: "is-sub" }, "Kredit"),
-          h("div", { class: "is-small" }, "Laufend: ", h("b", null, fmt(P.loan)), " · Zinsen " + num(rate) + " % je Quartal (≈ " + fmt(Math.ceil(P.loan * rate / 100)) + ") · Rahmen " + fmt(E.loanLimit(G, p)) + " (" + R.loanLimit + " % des Reinvermögens) · frei " + fmt(room)));
+          G.rules.rating ? h("div", { class: "wi-rating r" + rt.id }, h("b", null, rt.id), h("span", null, "Bonität " + rt.name + " · Kreditanteil " + Math.round(rt.lev * 100) + " %" + (rt.add ? " · Aufschlag +" + rt.add + " Punkte" : ""))) : null,
+          h("div", { class: "is-small" }, "Laufend: ", h("b", null, fmt(P.loan)), " · Zinsen " + num(rate) + " % je Quartal (Leitzins " + num(M.rate) + " + " + R.loanSpread + (G.rules.rating ? " + " + rt.add : "") + ", ≈ " + fmt(Math.ceil(P.loan * rate / 100)) + ") · Rahmen " + fmt(E.loanLimit(G, p)) + " (" + R.loanLimit + " % des Reinvermögens" + (G.rules.rating && cyc !== 1 ? " × " + num(cyc) + " im " + E.CYCLE[M.cycle].name : "") + ") · frei " + fmt(room)),
+          E.loanCall(G, p) ? h("div", { class: "is-warn" }, "Dein Kredit liegt über dem Rahmen – bei der nächsten Abrechnung kündigt die Bank " + fmt(E.loanCall(G, p)) + ".") : null);
         if (can) put(loanEl, h("div", { class: "is-row is-wrap" },
           [100, 500].map(v => btn("+" + fmt(v), () => humanAct({ type: "loan", amount: v }), "btn ghost sm", { disabled: room < v })),
           btn("Rahmen ausschöpfen", () => humanAct({ type: "loan", amount: room }), "btn ghost sm", { disabled: room < 100 }),
@@ -1116,12 +1195,19 @@ export function mount(root, ctx) {
       const enEl = R.energy ? h("div", { class: "wi-energy" }, h("div", { class: "is-sub" }, "Energie jetzt (" + S.icon + " " + S.name + ")"),
         h("div", { class: "is-small" }, "Verbrauch " + num(en.use) + " · Erzeugung " + en.made + " Einheiten · " + (en.cost > 0 ? "Kosten ≈ " + fmt(en.cost) : en.cost < 0 ? "Stromverkauf ≈ " + fmt(-en.cost) : "ausgeglichen") + (en.co2 ? " · CO₂ " + fmt(en.co2) : "") + (P.insulated ? " · 🧱 gedämmt (−25 %)" : ""))) : null;
       // Steuern
-      const taxEl = P.evaded > 0 || P.suspicion > 0 ? h("div", { class: "wi-taxinfo is-small" }, "🕵️ " + (P.evaded > 0 ? "Hinterzogen: " + fmt(P.evaded) + " (verjährt nach " + plural(Math.max(1, 2 - (P.evadedAge || 0)), "weiteren Quartal", "weiteren Quartalen") + "). " : "") + "Verdacht beim Finanzamt: " + Math.round(P.suspicion) + ".") : null;
+      const taxEl = h("div", { class: "wi-taxplan" },
+        h("div", { class: "is-sub" }, "Steuern"),
+        R.profitTax ? h("div", { class: "is-small" }, "Gewinn seit der letzten Abrechnung: ", h("b", null, fmt(P.earn || 0) + " aus Mieten und Beteiligungen"), ". Gewinnsteuer: 200 € frei, dann " + num(R.profitTax / 2) + " %, über 1.000 € " + R.profitTax + " %.") : null,
+        can ? h("label", { class: "is-field" }, h("span", null, "Steuerstrategie"), h("select", { class: "is-input", onchange: e => humanAct({ type: "taxPlan", mode: e.target.value || null }) },
+          [["", "Jedes Mal fragen"], ["honest", "Immer ehrlich"], R.advisor ? ["advisor", "Immer mit Steuerberater"] : null, R.evasion ? ["evade", "Immer tricksen"] : null].filter(Boolean).map(([v, t]) => h("option", { value: v, selected: (P.taxAuto || "") === v }, t))))
+          : P.taxAuto ? h("div", { class: "is-small is-muted" }, "Steuerstrategie: " + { honest: "immer ehrlich", advisor: "immer mit Steuerberater", evade: "immer tricksen" }[P.taxAuto]) : null,
+        P.evaded > 0 || P.suspicion > 0 ? h("div", { class: "wi-taxinfo is-small" }, "🕵️ " + (P.evaded > 0 ? "Hinterzogen: " + fmt(P.evaded) + " (verjährt nach " + plural(Math.max(1, 2 - (P.evadedAge || 0)), "weiteren Quartal", "weiteren Quartalen") + "). " : "") + "Verdacht beim Finanzamt: " + Math.round(P.suspicion) + ".") : null);
       // Vorschau der nächsten Abrechnung
-      const prev = E.settlement(G, p), net = prev.reduce((s, x) => s + x.v, 0);
+      const prev = E.settlement(G, p), net = prev.reduce((s, x) => s + x.v, 0), pf = E.profitOf(G, p, prev), ptax = R.profitTax ? E.profitTaxOf(G, p, pf) : 0;
       const prevEl = h("div", { class: "wi-prev" }, h("div", { class: "is-sub" }, "Nächste Quartalsabrechnung (Stand jetzt)"),
         h("div", { class: "wi-rlist" }, prev.filter(x => x.v).map(it => h("div", { class: "wi-rline" }, h("span", null, it.label), h("b", { class: it.v < 0 ? "neg" : "pos" }, signed(it.v))))),
-        h("div", { class: "wi-rsum" }, h("span", null, "Ergebnis"), h("b", { class: net < 0 ? "neg" : "pos" }, signed(net))));
+        h("div", { class: "wi-rsum" }, h("span", null, "Ergebnis"), h("b", { class: net < 0 ? "neg" : "pos" }, signed(net))),
+        R.profitTax ? h("div", { class: "wi-rline" }, h("span", null, "danach Gewinnsteuer (Gewinn " + fmt(pf) + ")"), h("b", { class: ptax ? "neg" : "" }, ptax ? "−" + fmt(ptax) : "0 €")) : null);
       put(box, h("div", { class: "wi-scroll wi-bankgrid" }, h("div", null, bal, loanEl, enEl, taxEl), h("div", null, prevEl, P.report ? h("div", { class: "is-muted is-small" }, "Letzte Abrechnung (Runde " + P.report.round + "): " + signed(P.report.net)) : null)),
         h("div", { class: "is-row is-end" }, closeBtn()));
     }

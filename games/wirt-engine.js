@@ -7,12 +7,16 @@
 //   · Aktien (Dividende), Kredite (Zinsen), Guthabenzinsen, Umsatz der Firmen
 //   · Energie: Firmen verbrauchen Strom und Wärme (im Winter mehr), Kraftwerke erzeugen
 //   · Steuern mit Wahl: ehrlich, Steuerberater oder tricksen – mit Prüfungsrisiko
+//   · Aktien sind Beteiligungen: begrenzte Stückzahl je Branche, Gewinnbeteiligung an den Mieten,
+//     feindliche Übernahme mit Aktienmehrheit
+//   · Gewinnsteuer in jeder Quartalsabrechnung, Kreditzins nach Bonität, Kreditklemme
+//   · Insolvenzverfahren: Gläubiger bekommen Geld (Quote), Firmen werden versteigert
 // Quartalsabrechnung: jedes Mal beim Überqueren des Quartalsbeginns (Start).
 // Markt: nach jeder vollen Runde. Jahreszeit: alle zwei Runden.
 // Phasen: roll · buy · auction · tax · debt · post · offer · over
 // =====================================================================
 import { rulesFor, setBotRules, reviveBot, changeRules as changeRulesBase } from "./rules-split.js?v=1";
-import * as ST from "./mono-stats.js?v=1";
+import * as ST from "./mono-stats.js?v=2";
 import { FIELDS, SECTORS, SECTOR_ORDER, SECTOR_FIELDS, CYCLE, SEASONS, PLANTS, PLANT_FIELDS, UTILS, PLANT_RENT, NEWS, CHANCE, CARD_BY_ID, JAIL, GO, BUYABLE, PLAYER_COLORS, TOKENS } from "./wirt-data.js?v=1";
 export { FIELDS, SECTORS, SECTOR_ORDER, SECTOR_FIELDS, CYCLE, SEASONS, PLANTS, PLANT_FIELDS, PLANT_RENT, UTILS, NEWS, CHANCE, CARD_BY_ID, JAIL, BUYABLE, PLAYER_COLORS, TOKENS };
 export { TOKEN_NAME } from "./wirt-data.js?v=1";
@@ -38,13 +42,22 @@ export const DEFAULT_RULES = {
   umsatz: 10,            // Umsatz der Firmen je Quartal (Prozent der aktuellen Miete)
   incomeTax: 10, wealthTax: 2,                 // Prozent
   evasion: true, auditBase: 20, penalty: 200,  // Tricksen erlaubt, Prüfungschance, Strafe in Prozent
-  advisor: true          // Steuerberater
+  advisor: true,         // Steuerberater
+  profitTax: 50,         // Gewinnsteuer je Quartal: Spitzensatz (halber Satz für die ersten 800 € über dem Freibetrag)
+  rentLink: 30,          // wie stark die Miete der Marktstimmung einer Branche folgt (Prozent)
+  shareCap: 20,          // Aktien je Branche
+  profitShare: 3,        // Gewinnbeteiligung je Aktie: Prozent jeder Miete der Branche
+  seedMoney: 1000,       // Startdepot: Geld nur für Aktien (ohne Gebühr)
+  takeover: true, takeoverQuota: 75, takeoverPremium: 150,   // feindliche Übernahme: nötiger Aktienanteil, Preis in Prozent des Kaufpreises
+  bankSale: 6,           // ab dieser Runde versteigert die Bank nach jeder Runde eine freie Firma (0 = nie)
+  rating: true,          // Kreditzins nach Bonität, Kreditklemme in der Krise
+  estate: true           // Insolvenzverfahren statt „alles an den Gläubiger“
 };
 export const RULE_PRESETS = [
-  { id: "standard", name: "Wirtschaft", desc: "Konjunktur, Börse, Energie, Steuern mit Prüfungsrisiko. Nach 24 Runden gewinnt das größte Vermögen.", rules: {} },
-  { id: "ruhig", name: "Ruhige Märkte", desc: "Halbe Kursschwankung, keine Steuertricks – gut zum Kennenlernen.", rules: { volatility: 50, evasion: false } },
-  { id: "wild", name: "Wilde Börse", desc: "Doppelte Kursschwankung, höhere Dividenden und billiger Aktienhandel.", rules: { volatility: 200, divRate: 6, stockFee: 1 } },
-  { id: "klassisch", name: "Bis zur Pleite", desc: "Wie das klassische Spiel: Es gewinnt, wer als Letzter übrig ist.", rules: { endMode: "last" } },
+  { id: "standard", name: "Wirtschaft", desc: "Konjunktur, Börse mit Startdepot und Übernahmen, Energie, Gewinnsteuer mit Prüfungsrisiko. Nach 24 Runden gewinnt das größte Vermögen.", rules: {} },
+  { id: "ruhig", name: "Ruhige Märkte", desc: "Halbe Kursschwankung, keine Steuertricks, keine Übernahmen – gut zum Kennenlernen.", rules: { volatility: 50, evasion: false, takeover: false } },
+  { id: "wild", name: "Börsenkrieg", desc: "Doppelte Kursschwankung, höhere Dividenden, billiger Aktienhandel und Übernahme schon mit einfacher Mehrheit.", rules: { volatility: 200, divRate: 6, stockFee: 1, takeoverQuota: 51, seedMoney: 1500 } },
+  { id: "klassisch", name: "Bis zur Pleite", desc: "Wie das klassische Spiel: Es gewinnt, wer als Letzter übrig ist. Wer pleitegeht, verliert alles an den Gläubiger.", rules: { endMode: "last", estate: false } },
   { id: "gruen", name: "Energiewende", desc: "Teure Energie: Energiekosten ×1,5 – Kraftwerke und Wärmedämmung lohnen sich doppelt.", rules: { energyCost: 150 } }
 ];
 const clampInt = (v, lo, hi, d) => { v = Math.round(+v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
@@ -52,15 +65,16 @@ export function normalizeRules(r) {
   const o = { ...DEFAULT_RULES, ...(r || {}) }, D = DEFAULT_RULES;
   for (const [k, lo, hi] of [["startMoney", 0, 20000], ["salary", 0, 2000], ["jailFine", 0, 500], ["jailTries", 1, 5], ["houses", 4, 99], ["hotels", 1, 40], ["hotelAfter", 1, 4],
     ["interest", 0, 50], ["startDeeds", 0, 5], ["endBankrupt", 1, 5], ["endRounds", 4, 200], ["volatility", 0, 300], ["startRate", 0, 10], ["stockFee", 0, 20], ["divRate", 0, 20],
-    ["loanSpread", 0, 20], ["loanLimit", 0, 100], ["energyCost", 0, 300], ["umsatz", 0, 50], ["incomeTax", 0, 50], ["wealthTax", 0, 20], ["auditBase", 0, 100], ["penalty", 100, 500]])
+    ["loanSpread", 0, 20], ["loanLimit", 0, 100], ["energyCost", 0, 300], ["umsatz", 0, 50], ["incomeTax", 0, 50], ["wealthTax", 0, 20], ["auditBase", 0, 100], ["penalty", 100, 500],
+    ["profitTax", 0, 60], ["rentLink", 0, 100], ["shareCap", 8, 40], ["profitShare", 0, 5], ["takeoverPremium", 100, 300], ["takeoverQuota", 51, 100], ["seedMoney", 0, 5000], ["bankSale", 0, 50]])
     o[k] = clampInt(o[k], lo, hi, D[k]);
   if (!["last", "bankrupt", "rounds"].includes(o.endMode)) o.endMode = "rounds";
-  for (const k of ["goDouble", "auction", "rentInJail", "evenBuild", "limitHouses", "doubleRent", "tripleJail", "market", "savings", "loans", "energy", "evasion", "advisor"]) o[k] = !!o[k];
+  for (const k of ["goDouble", "auction", "rentInJail", "evenBuild", "limitHouses", "doubleRent", "tripleJail", "market", "savings", "loans", "energy", "evasion", "advisor", "takeover", "rating", "estate"]) o[k] = !!o[k];
   return o;
 }
 export const SPLIT_RULES = ["startMoney", "salary", "goDouble", "auction", "jailFine", "jailTries", "rentInJail", "evenBuild", "doubleRent", "interest", "tripleJail", "startDeeds",
-  "stockFee", "divRate", "savings", "loans", "loanSpread", "loanLimit", "energyCost", "umsatz", "incomeTax", "wealthTax", "evasion", "auditBase", "penalty", "advisor"];
-export const SETUP_RULES = ["startMoney", "startDeeds", "hotelAfter", "startRate"];
+  "stockFee", "divRate", "savings", "loans", "loanSpread", "loanLimit", "energyCost", "umsatz", "incomeTax", "wealthTax", "evasion", "auditBase", "penalty", "advisor", "profitTax", "seedMoney"];
+export const SETUP_RULES = ["startMoney", "startDeeds", "hotelAfter", "startRate", "seedMoney"];
 export const rulesOf = (G, p) => rulesFor(G, p);
 export function changeRules(G, rules, bot, note) {
   G.fx = [];
@@ -112,14 +126,34 @@ const levels = (G, i) => { const n = G.houses[i] || 0; return n > G.rules.hotelA
 // ---------------------------------------------------------------------
 export const cycleOf = G => CYCLE[G.market.cycle];
 export const seasonOf = G => SEASONS[G.market.season];
-export const price = (G, s) => Math.max(1, Math.round(G.market.idx[s]));
+/** Ausbaustufen einer Branche (Konzernzentrale = 5) */
+export const sectorLevels = (G, s) => SECTOR_FIELDS[s].reduce((n, i) => n + levels(G, i), 0);
+/** Substanz einer Branche: Ausbau und eine vollständige Branche in einer Hand machen die Aktie wertvoller */
+export function fundOf(G, s) {
+  const gf = SECTOR_FIELDS[s], o = G.owner[gf[0]];
+  return 1 + 0.04 * sectorLevels(G, s) + (o != null && gf.every(i => G.owner[i] === o) ? 0.1 : 0);
+}
+/** Aktienkurs = Marktstimmung (Index) × Substanz */
+export const price = (G, s) => Math.max(1, Math.round(G.market.idx[s] * fundOf(G, s)));
 export const shareValue = (G, p) => SECTOR_ORDER.reduce((v, s) => v + (G.players[p].shares[s] || 0) * price(G, s), 0);
+/** Aktien im Umlauf und bei der Bank */
+export const sharesOut = (G, s) => G.players.reduce((n, P) => n + (P.bankrupt ? 0 : P.shares[s] || 0), 0);
+export const sharesFree = (G, s) => Math.max(0, G.rules.shareCap - sharesOut(G, s));
+/** Für eine Übernahme nötige Aktien (Standard: Dreiviertelmehrheit) */
+export const majority = G => Math.max(Math.floor(G.rules.shareCap / 2) + 1, Math.ceil(G.rules.shareCap * G.rules.takeoverQuota / 100));
+/** Gewinnbeteiligung je Aktie (Anteil der Miete), höchstens 60 % für alle Aktien zusammen */
+export const cutRate = G => Math.min(G.rules.profitShare, 60 / G.rules.shareCap) / 100;
+/** Mietfaktor einer Branche: Konjunktur × gedämpfte Marktstimmung */
+export function rentK(G, s) {
+  const M = G.market, link = G.rules.rentLink / 100;
+  return Math.max(0.6, Math.min(1.35, 1 + (M.idx[s] / 100 - 1) * link)) * CYCLE[M.cycle].rent;
+}
 /** Kursänderung seit der letzten Runde in Prozent */
 export function change(G, s) { const h = G.market.hist[s]; return h.length > 1 ? (h[h.length - 1] / h[h.length - 2] - 1) * 100 : 0; }
 function newMarket(R) {
   const idx = {}, hist = {};
   for (const s of SECTOR_ORDER) { idx[s] = 100; hist[s] = [100]; }
-  return { cycle: 2, rate: R.startRate, energy: 100, co2: 1, season: 0, idx, hist, ehist: [100], chist: [2], built: {}, news: [] };
+  return { cycle: 2, rate: R.startRate, energy: 100, co2: 1, season: 0, idx, hist, ehist: [100], chist: [2], news: [] };
 }
 /** Nach jeder vollen Runde: Konjunktur, Leitzins, Energie, Kurse */
 function marketTick(G) {
@@ -144,13 +178,11 @@ function marketTick(G) {
   const drift = CYCLE[M.cycle].drift;
   for (const s of SECTOR_ORDER) {
     const X = SECTORS[s];
-    const built = (M.built[s] || 0) * 0.006;
     const v = X.vol * vf;
-    const g = 1 + X.beta * drift + v * gauss() + v * v / 2 + built + (100 - M.idx[s]) / 100 * 0.04;
-    M.idx[s] = Math.max(20, Math.min(400, M.idx[s] * g));
-    M.hist[s].push(Math.round(M.idx[s] * 10) / 10); if (M.hist[s].length > 24) M.hist[s].shift();
+    const g = 1 + X.beta * drift + v * gauss() + v * v / 2 + (100 - M.idx[s]) / 100 * 0.05;
+    M.idx[s] = Math.max(25, Math.min(300, M.idx[s] * g));
+    M.hist[s].push(price(G, s)); if (M.hist[s].length > 24) M.hist[s].shift();
   }
-  M.built = {};
   M.ehist.push(Math.round(M.energy)); if (M.ehist.length > 24) M.ehist.shift();
   M.chist.push(M.cycle); if (M.chist.length > 24) M.chist.shift();
   fx(G, { k: "market" });
@@ -160,7 +192,7 @@ function applyNews(G, c) {
   const M = G.market;
   if (c.market) {
     const list = c.market === "all:1.08" ? Object.fromEntries(SECTOR_ORDER.map(s => [s, 1.08])) : c.market === "all:0.85" ? Object.fromEntries(SECTOR_ORDER.map(s => [s, 0.85])) : c.market;
-    for (const [s, f] of Object.entries(list)) { M.idx[s] = Math.max(20, Math.min(400, M.idx[s] * f)); const h = M.hist[s]; h[h.length - 1] = Math.round(M.idx[s] * 10) / 10; }
+    for (const [s, f] of Object.entries(list)) { M.idx[s] = Math.max(25, Math.min(300, M.idx[s] * f)); const h = M.hist[s]; h[h.length - 1] = price(G, s); }
   }
   if (c.energy) M.energy = Math.max(40, Math.min(300, M.energy * c.energy));
   if (c.rate) M.rate = Math.max(0, Math.min(10, M.rate + c.rate));
@@ -181,7 +213,7 @@ export function rentOf(G, i, dice = 7, opt = {}) {
   if (o == null || G.mortgaged[i]) return 0;
   const M = G.market;
   if (f.t === "company") {
-    const n = G.houses[i] || 0, k = M.idx[f.group] / 100 * CYCLE[M.cycle].rent;
+    const n = G.houses[i] || 0, k = rentK(G, f.group);
     if (n) return round5(f.rent[Math.min(5, n > G.rules.hotelAfter ? 5 : n)] * k);
     return round5(f.rent[0] * k * (rulesFor(G, o).doubleRent && hasMonopoly(G, o, f.group) ? 2 : 1));
   }
@@ -189,9 +221,26 @@ export function rentOf(G, i, dice = 7, opt = {}) {
   if (f.t === "util") { const n = UTILS.filter(r => G.owner[r] === o).length; return round5(dice * (opt.ten ? 10 : n >= 2 ? 10 : 4) * M.energy / 100); }
   return 0;
 }
+/** Miete aufteilen: Aktionäre der Branche bekommen ihre Gewinnbeteiligung, der Zahler behält seinen eigenen Anteil */
+export function rentSplit(G, i, rent, payer) {
+  const f = FIELDS[i], o = G.owner[i], cuts = [];
+  let kept = 0, owner = rent;
+  if (f.t === "company" && G.rules.profitShare) {
+    const r = cutRate(G);
+    G.players.forEach((Q, q) => {
+      const n = Q.bankrupt || q === o ? 0 : Q.shares[f.group] || 0;
+      if (!n) return;
+      const v = Math.round(rent * r * n);
+      if (!v) return;
+      owner -= v;
+      if (q === payer) kept += v; else cuts.push({ q, v });
+    });
+  }
+  return { owner, cuts, kept };
+}
 /** aktuelle Mieten einer Firma: [ohne Ausbau, 1–4 Stufen, Konzernzentrale] und mit ganzer Branche */
 export function rentTable(G, i) {
-  const f = FIELDS[i], M = G.market, k = M.idx[f.group] / 100 * CYCLE[M.cycle].rent;
+  const f = FIELDS[i], k = rentK(G, f.group);
   return { rows: f.rent.map(v => round5(v * k)), full: round5(f.rent[0] * k * 2), k };
 }
 /** Miete eines Kraftwerks bei n eigenen Kraftwerken */
@@ -225,14 +274,37 @@ export function settlement(G, p) {
     if (e.co2) items.push({ k: "co2", label: "CO₂-Abgabe", v: -e.co2 });
   }
   if (P.loan) items.push({ k: "loan", label: "Kreditzinsen (" + pctTxt(loanRate(G, p)) + " auf " + fmt(P.loan) + ")", v: -Math.ceil(P.loan * loanRate(G, p) / 100) });
+  const call = loanCall(G, p);
+  if (call) items.push({ k: "loanpay", label: "Kreditkündigung: Rahmen überschritten", v: -call });
   return items;
+}
+/** Kreditklemme: Liegt der Kredit über dem Rahmen, fordert die Bank die Hälfte der Überziehung zurück */
+export function loanCall(G, p) {
+  const P = G.players[p], R = rulesFor(G, p);
+  if (!G.rules.rating || !P.loan) return 0;
+  const over = P.loan - loanLimit(G, p);
+  return over > 100 ? Math.min(P.loan, Math.ceil(over / 2 / 100) * 100) : 0;
+}
+export const TAX_FREE = 200, TAX_STEP = 800;
+/** Gewinn eines Quartals: Mieten und Beteiligungen seit der letzten Abrechnung plus das Ergebnis der Abrechnung (ohne Tilgung) */
+export function profitOf(G, p, items) {
+  return Math.round((G.players[p].earn || 0) + items.filter(x => x.k !== "loanpay").reduce((s, x) => s + x.v, 0));
+}
+/** Gewinnsteuer: Freibetrag, dann halber Satz, ab 800 € darüber der volle Satz */
+export function profitTaxOf(G, p, profit) {
+  const rate = rulesFor(G, p).profitTax / 100, x = Math.max(0, profit - TAX_FREE);
+  return r10(Math.min(x, TAX_STEP) * rate / 2 + Math.max(0, x - TAX_STEP) * rate);
 }
 function settle(G, p, exact) {
   const P = G.players[p], R = rulesFor(G, p);
   const items = settlement(G, p);
   if (exact && R.goDouble) items[0].v *= 2;
   const net = items.reduce((s, x) => s + x.v, 0);
-  P.report = { round: G.round, items, net };
+  const profit = profitOf(G, p, items), due = R.profitTax ? profitTaxOf(G, p, profit) : 0;
+  P.earn = 0;
+  const call = items.find(x => x.k === "loanpay");
+  if (call) { P.loan -= -call.v; log(G, p, "Die Bank kündigt " + pname(G, p) + " " + fmt(-call.v) + " Kredit – der Rahmen ist überschritten."); fx(G, { k: "loancall", p, amount: -call.v }); }
+  P.report = { round: G.round, items, net, profit, tax: due };
   P.suspicion = Math.max(0, (P.suspicion || 0) - 5);
   if (P.evaded > 0 && ++P.evadedAge >= 2) { log(G, p, "Die Steuertricks von " + pname(G, p) + " sind verjährt – " + fmt(P.evaded) + " gespart."); fx(G, { k: "expired", p, amount: P.evaded }); P.evaded = 0; P.evadedAge = 0; }
   // Fernwärme und Stadtwerke verdienen an den Energiekosten der anderen mit
@@ -242,6 +314,14 @@ function settle(G, p, exact) {
   fx(G, { k: "report", p, net, items });
   if (net >= 0) { P.money += net; fx(G, { k: "get", p, amount: net, why: "go" }); }
   else pay(G, p, null, -net, "report");
+  if (due > 0) queueTax(G, { p, kind: "profit", due, profit });
+}
+/** Steuer zur Entscheidung vormerken – mit gespeicherter Strategie gleich erledigen */
+function queueTax(G, T) {
+  const P = G.players[T.p];
+  if (taxOptions(G, T.p, T.due).length === 1) { payTax(G, T, "honest"); return; }
+  if (P.taxAuto && !P.bot) { payTax(G, T, P.taxAuto); return; }
+  if (G.tax) (G.taxQ = G.taxQ || []).push(T); else G.tax = T;
 }
 
 // ---------------------------------------------------------------------
@@ -250,7 +330,7 @@ function settle(G, p, exact) {
 export function wealth(G, p) {
   const P = G.players[p];
   if (P.bankrupt) return 0;
-  let w = P.money + shareValue(G, p) - (P.loan || 0);
+  let w = P.money + shareValue(G, p) + (P.seed || 0) - (P.loan || 0);
   for (const i of owns(G, p)) {
     w += G.mortgaged[i] ? FIELDS[i].price - mortgageValue(i) : FIELDS[i].price;
     if (FIELDS[i].t === "company") w += housePrice(i) * levels(G, i);
@@ -259,14 +339,27 @@ export function wealth(G, p) {
 }
 /** Zinssätze je Quartalsabrechnung (Prozent) */
 export const savingsRate = G => G.market.rate / 2;
-export const loanRate = (G, p) => G.market.rate + rulesFor(G, p).loanSpread;
+export const loanRate = (G, p) => G.market.rate + rulesFor(G, p).loanSpread + (G.rules.rating ? ratingOf(G, p).add : 0);
+/** Bonität: Verschuldungsgrad = Kredit / (Reinvermögen + Kredit) */
+export const RATINGS = [
+  { id: "AA", max: 0.15, add: 0, name: "sehr gut" }, { id: "A", max: 0.3, add: 1, name: "gut" },
+  { id: "B", max: 0.45, add: 3, name: "mäßig" }, { id: "C", max: 1, add: 6, name: "riskant" }
+];
+export function ratingOf(G, p, extra = 0) {
+  const P = G.players[p], loan = (P.loan || 0) + extra, gross = Math.max(1, wealth(G, p) + loan);
+  const lev = loan <= 0 ? 0 : Math.min(1, loan / gross);
+  return { ...RATINGS.find(r => lev <= r.max), lev };
+}
+/** In der Krise leihen Banken weniger */
+export const CREDIT_CYCLE = [0.6, 0.8, 1, 1.1];
 const pctTxt = n => (Math.round(n * 10) / 10).toLocaleString("de-DE") + " %";
 /** Kreditrahmen: ein Anteil des Reinvermögens (abzüglich offener Schulden) – minus dem laufenden Kredit */
 export function loanLimit(G, p) {
   const R = rulesFor(G, p);
   if (!R.loans) return 0;
   const owed = G.debts.filter(d => d.p === p).reduce((s, d) => s + d.amount, 0);
-  return Math.max(0, Math.floor(Math.max(0, wealth(G, p) - owed) * R.loanLimit / 100 / 100) * 100);
+  const k = G.rules.rating ? CREDIT_CYCLE[G.market.cycle] : 1;
+  return Math.max(0, Math.floor(Math.max(0, wealth(G, p) - owed) * R.loanLimit / 100 * k / 100) * 100);
 }
 /** größter Kredit, den p noch aufnehmen kann */
 export function loanRoom(G, p) {
@@ -275,7 +368,7 @@ export function loanRoom(G, p) {
 /** Geld, das p sofort beschaffen kann */
 export function liquidity(G, p) {
   const R = rulesFor(G, p);
-  let v = G.players[p].money + Math.floor(shareValue(G, p) * (1 - R.stockFee / 100)) + loanRoom(G, p);
+  let v = G.players[p].money + Math.floor((shareValue(G, p) + (G.players[p].seed || 0)) * (1 - R.stockFee / 100)) + loanRoom(G, p);
   for (const i of owns(G, p)) {
     const n = levels(G, i);
     if (n) v += Math.floor(housePrice(i) / 2) * n;
@@ -295,17 +388,21 @@ export function newGame({ rules, bot = null, players, start = null }) {
       name: p.name || "Spieler " + (i + 1), color: p.color || PLAYER_COLORS[i % 6].c, token: p.token || TOKENS[i % TOKENS.length],
       bot: !!p.bot, level: p.level || "normal", risk: p.bot ? Math.round((0.15 + rnd() * 0.7) * 100) / 100 : 0,
       money: 0, pos: GO, jail: false, jailTries: 0, cards: [], bankrupt: false, out: 0,
-      shares: {}, loan: 0, evaded: 0, evadedAge: 0, suspicion: 0, insulated: false, report: null
+      shares: {}, loan: 0, evaded: 0, evadedAge: 0, suspicion: 0, insulated: false, report: null, earn: 0, taxAuto: null,
+      seed: 0, seedMode: null, seedSectors: []
     })),
     owner: {}, houses: {}, mortgaged: {},
     decks: { news: shuffle(NEWS.map(c => c.id)), chance: shuffle(CHANCE.map(c => c.id)) },
     market: newMarket(R),
     cur: 0, who: 0, phase: "roll", dice: null, doubles: 0, again: false, rolled: false,
-    debts: [], auction: null, auctionQueue: [], buy: null, tax: null, offer: null, card: null,
+    debts: [], auction: null, auctionQueue: [], buy: null, tax: null, taxQ: [], estates: [], offer: null, card: null,
     lastTrade: {}, bankrupts: 0, winners: null, log: [], fx: []
   };
   setBotRules(G, bot, SPLIT_RULES, normalizeRules);
-  G.players.forEach((P, p) => { P.money = rulesFor(G, p).startMoney; });
+  G.players.forEach((P, p) => {
+    P.money = rulesFor(G, p).startMoney; P.seed = rulesFor(G, p).seedMoney;
+    if (P.bot && P.seed) P.seedMode = rnd() < 0.35 ? "split" : "first";
+  });
   G.cur = G.who = start != null ? start : Math.floor(rnd() * n);
   G.first = G.cur;
   const deeds = G.players.map((P, p) => rulesFor(G, p).startDeeds);
@@ -323,23 +420,32 @@ export function newGame({ rules, bot = null, players, start = null }) {
 export function revive(G) {
   G.rules = normalizeRules(G.rules); reviveBot(G, SPLIT_RULES, normalizeRules);
   if (!G.fx) G.fx = []; if (!G.lastTrade) G.lastTrade = {};
-  for (const P of G.players) { P.shares = P.shares || {}; P.loan = P.loan || 0; P.evaded = P.evaded || 0; P.evadedAge = P.evadedAge || 0; P.suspicion = P.suspicion || 0; }
+  for (const P of G.players) { P.shares = P.shares || {}; P.loan = P.loan || 0; P.evaded = P.evaded || 0; P.evadedAge = P.evadedAge || 0; P.suspicion = P.suspicion || 0; P.earn = P.earn || 0; if (P.taxAuto === undefined) P.taxAuto = null; P.seed = P.seed || 0; P.seedSectors = P.seedSectors || []; if (P.seedMode === undefined) P.seedMode = null; }
+  if (!G.taxQ) G.taxQ = []; if (!G.estates) G.estates = [];
+  if (G.tax && !G.tax.kind) G.tax.kind = "field";
   return G;
 }
 
 // ---------------------------------------------------------------------
 // Geld und Ablauf
 // ---------------------------------------------------------------------
-function pay(G, from, to, amount, why) {
+/** Einnahmen, die als Gewinn versteuert werden */
+const EARN = { rent: 1, profit: 1, quote: 1 };
+function credit(G, to, amount, why) {
+  const Q = G.players[to];
+  Q.money += amount;
+  if (EARN[why]) Q.earn = (Q.earn || 0) + amount;
+}
+function pay(G, from, to, amount, why, extra) {
   if (amount <= 0) return;
   const P = G.players[from];
   if (P.money >= amount) {
     P.money -= amount;
-    if (to != null) G.players[to].money += amount;
-    fx(G, { k: "pay", from, to, amount, why });
-  } else G.debts.push({ p: from, to, amount, why });
+    if (to != null) credit(G, to, amount, why);
+    fx(G, { k: "pay", from, to, amount, why, ...(extra || {}) });
+  } else G.debts.push({ p: from, to, amount, why, ...(extra ? { extra } : {}) });
 }
-function receive(G, p, amount, why) { if (amount <= 0) return; G.players[p].money += amount; fx(G, { k: "get", p, amount, why }); }
+function receive(G, p, amount, why) { if (amount <= 0) return; credit(G, p, amount, why); fx(G, { k: "get", p, amount, why }); }
 
 /** Weiter nach einer Unterbrechung: Schulden → Versteigerung → Steuer → Kauf → Wurf oder Zugende */
 function resume(G) {
@@ -347,24 +453,25 @@ function resume(G) {
   if (checkOver(G)) return;
   if (G.debts.length) {
     const d = G.debts[0];
+    if (G.players[d.p].money < d.amount && G.players[d.p].seed) seedCash(G, d.p);
     if (G.players[d.p].money >= d.amount) { settleDebt(G); return resume(G); }
     G.phase = "debt"; G.who = d.p; return;
   }
   if (G.auctionQueue.length && !G.auction) { startAuction(G, G.auctionQueue.shift(), null); return; }
-  if (G.tax && !G.players[G.tax.p].bankrupt) { G.phase = "tax"; G.who = G.tax.p; return; }
-  G.tax = null;
+  while (G.tax && G.players[G.tax.p].bankrupt) G.tax = (G.taxQ || []).shift() || null;
+  if (G.tax) { G.phase = "tax"; G.who = G.tax.p; return; }
   if (G.players[G.cur].bankrupt) G.buy = null;
   if (G.buy != null) { G.phase = "buy"; G.who = G.cur; return; }
   const P = G.players[G.cur];
   if (P.bankrupt) { nextTurn(G); return; }
   G.who = G.cur;
-  G.phase = G.again && !P.jail ? "roll" : "post";
+  G.phase = !G.rolled || (G.again && !P.jail) ? "roll" : "post";
 }
 function settleDebt(G) {
   const d = G.debts.shift(), P = G.players[d.p];
   P.money -= d.amount;
-  if (d.to != null) G.players[d.to].money += d.amount;
-  fx(G, { k: "pay", from: d.p, to: d.to, amount: d.amount, why: d.why });
+  if (d.to != null) credit(G, d.to, d.amount, d.why);
+  fx(G, { k: "pay", from: d.p, to: d.to, amount: d.amount, why: d.why, ...(d.extra || {}) });
   log(G, d.p, pname(G, d.p) + " begleicht " + fmt(d.amount) + (d.to != null ? " an " + pname(G, d.to) : "") + ".");
 }
 function nextTurn(G) {
@@ -377,8 +484,22 @@ function nextTurn(G) {
     if (!G.players[p].bankrupt) break;
   }
   if (G.rules.endMode === "rounds" && G.round > G.rules.endRounds) { finish(G, "rounds"); return; }
+  const newRound = G.round !== G.saleRound && p === firstActive(G);
   G.cur = G.who = p; G.phase = "roll"; G.dice = null; G.doubles = 0; G.again = false; G.rolled = false; G.buy = null; G.turn++;
   fx(G, { k: "turn", p });
+  if (newRound) { G.saleRound = G.round; bankSale(G, p); }
+}
+const firstActive = G => { const n = G.players.length; for (let k = 0; k < n; k++) { const q = (G.first + k) % n; if (!G.players[q].bankrupt) return q; } return G.first; };
+/** Ab einer bestimmten Runde bringt die Bank nach jeder Runde eine freie Firma unter den Hammer */
+function bankSale(G, p) {
+  const R = G.rules;
+  if (!R.bankSale || G.round < R.bankSale || !R.auction || G.auction) return;
+  const free = BUYABLE.filter(i => G.owner[i] == null && FIELDS[i].t === "company");
+  if (!free.length) return;
+  const i = free[Math.floor(rnd() * free.length)];
+  log(G, null, "Die Bank bringt eine freie Firma unter den Hammer: " + FIELDS[i].name + ".");
+  fx(G, { k: "bankSale", field: i });
+  startAuction(G, i, p);
 }
 function checkOver(G) {
   if (G.phase === "over") return true;
@@ -392,7 +513,7 @@ function finish(G, why) {
   const act = active(G);
   if (why === "last") G.winners = act.length ? [act[0]] : [];
   else { const best = Math.max(...act.map(p => wealth(G, p))); G.winners = act.filter(p => wealth(G, p) === best); }
-  G.final = G.players.map((P, i) => ({ wealth: wealth(G, i), money: P.money, shares: shareValue(G, i), loan: P.loan || 0, out: P.out }));
+  G.final = G.players.map((P, i) => ({ wealth: wealth(G, i), money: P.money, shares: shareValue(G, i) + (P.seed || 0), loan: P.loan || 0, out: P.out }));
   log(G, null, "Spielende – " + G.winners.map(p => pname(G, p)).join(" und ") + (G.winners.length > 1 ? " gewinnen." : " gewinnt."));
   fx(G, { k: "over" });
 }
@@ -447,6 +568,24 @@ export function taxOptions(G, p, due) {
   if (R.evasion) out.push({ mode: "evade", pay: r10(due * 0.3), label: "Tricksen", risk: auditChance(G, p, true) });
   return out;
 }
+export const taxName = T => T.kind === "profit" ? "die Gewinnsteuer" : FIELDS[T.field].name;
+/** Steuer bezahlen – ehrlich, mit Berater oder getrickst */
+function payTax(G, T, mode) {
+  const p = T.p, P = G.players[p], opts = taxOptions(G, p, T.due), opt = opts.find(o => o.mode === mode) || opts[0];
+  const name = taxName(T);
+  if (opt.mode === "honest") log(G, p, pname(G, p) + " zahlt " + name + " ehrlich: " + fmt(opt.pay) + ".");
+  else if (opt.mode === "advisor") log(G, p, pname(G, p) + " lässt den Steuerberater rechnen und zahlt für " + name + " " + fmt(opt.pay) + " statt " + fmt(T.due) + ".");
+  fx(G, { k: "taxPaid", p, mode: opt.mode, kind: T.kind || "field", due: T.due, pay: opt.pay });
+  pay(G, p, null, opt.pay, "tax");
+  if (opt.mode === "evade") {
+    const chance = auditChance(G, p, true);
+    P.evaded += T.due - opt.pay; P.evadedAge = 0; P.suspicion = (P.suspicion || 0) + 15;
+    log(G, p, pname(G, p) + " trickst bei " + name + " und zahlt nur " + fmt(opt.pay) + ".");
+    fx(G, { k: "evade", p, chance });
+    if (rnd() * 100 < chance) caught(G, p, "bei der Steuererklärung");
+    else fx(G, { k: "escaped", p });
+  }
+}
 /** Chance, beim Tricksen erwischt zu werden (Prozent) */
 export function auditChance(G, p, afterThis) {
   const R = rulesFor(G, p), P = G.players[p];
@@ -462,16 +601,17 @@ function land(G, p, opt = {}) {
     if (G.mortgaged[i]) { log(G, p, f.name + " ist mit einer Hypothek belastet – keine Miete."); return; }
     if (G.players[o].jail && !rulesFor(G, o).rentInJail) { log(G, p, pname(G, o) + " sitzt in U-Haft – keine Miete."); return; }
     let dice = G.dice ? G.dice[0] + G.dice[1] : 7;
-    const rent = rentOf(G, i, dice, opt);
-    log(G, p, pname(G, p) + " zahlt " + fmt(rent) + " an " + pname(G, o) + " für " + f.name + ".");
-    pay(G, p, o, rent, "rent");
+    const rent = rentOf(G, i, dice, opt), sp = rentSplit(G, i, rent, p);
+    log(G, p, pname(G, p) + " zahlt " + fmt(rent - sp.kept) + " für " + f.name + ": " + fmt(sp.owner) + " an " + pname(G, o) +
+      (sp.cuts.length ? ", " + sp.cuts.map(c => fmt(c.v) + " an " + pname(G, c.q)).join(", ") + " (Gewinnbeteiligung)" : "") +
+      (sp.kept ? " – " + fmt(sp.kept) + " bleiben dank eigener Aktien" : "") + ".");
+    pay(G, p, o, sp.owner, "rent", { field: i, full: rent });
+    for (const c of sp.cuts) pay(G, p, c.q, c.v, "profit", { field: i });
     return;
   }
   switch (f.t) {
     case "tax": {
-      const due = taxDue(G, p, i), opts = taxOptions(G, p, due);
-      if (opts.length === 1) { log(G, p, pname(G, p) + " zahlt " + f.name + ": " + fmt(due) + "."); pay(G, p, null, due, "tax"); }
-      else G.tax = { p, field: i, due };
+      queueTax(G, { p, field: i, kind: "field", due: taxDue(G, p, i) });
       break;
     }
     case "news": drawCard(G, p, "news"); break;
@@ -515,7 +655,10 @@ function drawCard(G, p, deck) {
       if (P.evaded > 0 && rnd() < c.chance) caught(G, p, "bei der Betriebsprüfung");
       else log(G, p, P.evaded > 0 ? "Glück gehabt – die Prüfer finden nichts." : "Alles sauber – die Prüfer ziehen wieder ab.");
       break;
-    case "share": P.shares[c.sector] = (P.shares[c.sector] || 0) + c.n; fx(G, { k: "shares", p }); break;
+    case "share":
+      if (sharesFree(G, c.sector) >= c.n) { P.shares[c.sector] = (P.shares[c.sector] || 0) + c.n; fx(G, { k: "shares", p }); }
+      else { log(G, p, "Keine Aktie mehr frei – " + pname(G, p) + " bekommt stattdessen " + fmt(price(G, c.sector)) + "."); receive(G, p, price(G, c.sector), "card"); }
+      break;
     case "insulate":
       if (P.insulated) log(G, p, pname(G, p) + " hat schon gedämmt – nichts zu tun.");
       else { P.insulated = true; pay(G, p, null, c.cost, "card"); }
@@ -554,12 +697,25 @@ function auctionNext(G) {
 }
 function endAuction(G) {
   const A = G.auction; G.auction = null;
+  const est = (G.estates || []).find(e => e.fields.includes(A.field));
+  if (est) est.fields = est.fields.filter(i => i !== A.field);
   if (A.bidder != null) {
     G.players[A.bidder].money -= A.high;
     G.owner[A.field] = A.bidder;
     fx(G, { k: "buy", p: A.bidder, field: A.field, amount: A.high, auction: true });
     log(G, A.bidder, pname(G, A.bidder) + " ersteigert " + FIELDS[A.field].name + " für " + fmt(A.high) + ".");
+    seedOnBuy(G, A.bidder, A.field);
+    let left = A.high;
+    if (est) for (const c of est.claims) {
+      if (left <= 0) break;
+      if (c.left <= 0 || G.players[c.to].bankrupt) continue;
+      const v = Math.min(c.left, left);
+      c.left -= v; left -= v;
+      receive(G, c.to, v, "quote");
+      log(G, c.to, pname(G, c.to) + " bekommt " + fmt(v) + " aus der Insolvenzmasse.");
+    }
   } else log(G, null, "Niemand bietet – " + FIELDS[A.field].name + " bleibt bei der Bank.");
+  if (G.estates) G.estates = G.estates.filter(e => e.fields.length && e.claims.some(c => c.left > 0));
   resume(G);
 }
 
@@ -621,9 +777,65 @@ export function stockError(G, p, s, n) {
   const P = G.players[p];
   if (n > 0 && G.phase === "debt") return "In Geldnot kannst du keine Aktien kaufen.";
   if (n < 0 && (P.shares[s] || 0) < -n) return "So viele Aktien hast du nicht.";
+  if (n > 0 && sharesFree(G, s) < n) return sharesFree(G, s) ? "Die Bank hat nur noch " + sharesFree(G, s) + " " + SECTORS[s].name + "-Aktie" + (sharesFree(G, s) === 1 ? "" : "n") + "." : "Alle " + SECTORS[s].name + "-Aktien sind vergeben – kaufen kannst du nur noch von Mitspielern.";
   if (n > 0 && P.money < stockQuote(G, p, s, n).total) return "Dafür fehlt dir das Geld.";
   return null;
 }
+
+// ---------------------------------------------------------------------
+// Startdepot: Geld nur für Aktien, ohne Gebühr
+// ---------------------------------------------------------------------
+/** Aus dem Startdepot in eine Branche investieren (so viele Aktien wie Geld und freie Stücke reichen) */
+function seedBuy(G, p, s, amount) {
+  const P = G.players[p], pr = price(G, s);
+  const n = Math.min(sharesFree(G, s), Math.floor(Math.min(amount, P.seed) / pr));
+  if (n < 1) return 0;
+  P.seed -= n * pr; P.shares[s] = (P.shares[s] || 0) + n;
+  if (P.seed < 1) P.seed = 0;
+  fx(G, { k: "seed", p, sector: s, n, value: n * pr });
+  log(G, p, pname(G, p) + " investiert das Startdepot: " + n + " " + SECTORS[s].name + "-Aktie" + (n === 1 ? "" : "n") + " für " + fmt(n * pr) + (P.seed ? " (Rest im Depot: " + fmt(P.seed) + ")" : "") + ".");
+  return n;
+}
+/** Nach dem Kauf einer Firma: Startdepot automatisch anlegen */
+function seedOnBuy(G, p, i) {
+  const P = G.players[p], f = FIELDS[i];
+  if (!P.seed || f.t !== "company" || P.seedMode === "manual") return;
+  const s = f.group, done = P.seedSectors || (P.seedSectors = []);
+  if (done.includes(s)) { if (P.seedMode !== "split") seedBuy(G, p, s, P.seed); return; }
+  const total = rulesFor(G, p).seedMoney;
+  const amount = P.seedMode === "split" && !done.length ? Math.min(P.seed, Math.round(total / 2)) : P.seed;
+  done.push(s);
+  seedBuy(G, p, s, amount);
+}
+/** In Geldnot wird das Startdepot ausgezahlt (abzüglich Börsengebühr) */
+function seedCash(G, p) {
+  const P = G.players[p];
+  if (!P.seed) return;
+  const v = Math.floor(P.seed * (1 - rulesFor(G, p).stockFee / 100));
+  P.seed = 0;
+  if (v > 0) { P.money += v; fx(G, { k: "get", p, amount: v, why: "seed" }); }
+  log(G, p, pname(G, p) + " löst in der Geldnot das Startdepot auf: +" + fmt(v) + ".");
+}
+
+/** Preis einer feindlichen Übernahme */
+export const takeoverPrice = (G, i) => r10(FIELDS[i].price * G.rules.takeoverPremium / 100);
+/** Feindliche Übernahme: Wer die Aktienmehrheit einer Branche hält, kann eine Firma dieser Branche übernehmen */
+export function takeoverError(G, p, i, money = true) {
+  const f = FIELDS[i], P = G.players[p];
+  if (!G.rules.takeover) return "Übernahmen sind ausgeschaltet.";
+  if (!f || f.t !== "company") return "Übernehmen kann man nur Firmen.";
+  const o = G.owner[i];
+  if (o == null) return "Die Firma gehört noch niemandem.";
+  if (o === p) return "Die Firma gehört dir schon.";
+  if ((P.shares[f.group] || 0) < majority(G)) return "Dafür brauchst du " + majority(G) + " von " + G.rules.shareCap + " " + SECTORS[f.group].name + "-Aktien (du hast " + (P.shares[f.group] || 0) + ").";
+  if (hasMonopoly(G, o, f.group)) return pname(G, o) + " besitzt die ganze Branche – die ist geschützt.";
+  if (G.mortgaged[i]) return "Auf der Firma liegt eine Hypothek – so ist sie geschützt.";
+  if (P.takeTurn === G.turn) return "Höchstens eine Übernahme pro Zug.";
+  if (money && P.money < takeoverPrice(G, i)) return "Dafür fehlt dir das Geld (" + fmt(takeoverPrice(G, i)) + ").";
+  return null;
+}
+/** Firmen, die p gerade übernehmen könnte (ohne Geldprüfung) */
+export const takeoverTargets = (G, p) => BUYABLE.filter(i => !takeoverError(G, p, i, false));
 
 // ---------------------------------------------------------------------
 // Handel
@@ -688,9 +900,56 @@ export function tradeText(G, o) {
 // ---------------------------------------------------------------------
 // Pleite
 // ---------------------------------------------------------------------
+/**
+ * Insolvenzverfahren: Aktien und Ausbau werden verkauft. Das Geld bekommen zuerst die Mitspieler,
+ * denen Geld geschuldet wird (Quote), dann die Bank. Die Firmen werden versteigert – der Erlös
+ * deckt die restlichen Forderungen der Mitspieler.
+ */
+function goEstate(G, p) {
+  const P = G.players[p], mine = G.debts.filter(d => d.p === p);
+  const claims = [];
+  for (const d of mine) if (d.to != null && !G.players[d.to].bankrupt) {
+    const c = claims.find(x => x.to === d.to);
+    if (c) c.left += d.amount; else claims.push({ to: d.to, left: d.amount, why: d.why });
+  }
+  let liq = shareValue(G, p) + (P.seed || 0);
+  P.seed = 0;
+  for (const s of SECTOR_ORDER) delete P.shares[s];
+  for (const i of owns(G, p)) { const n = levels(G, i); if (n) { liq += Math.floor(housePrice(i) / 2) * n; delete G.houses[i]; } }
+  if (liq > 0) { P.money += liq; fx(G, { k: "get", p, amount: liq, why: "liquidation" }); }
+  const got = [];
+  for (const c of claims) {
+    const v = Math.min(c.left, P.money);
+    if (v > 0) { P.money -= v; c.left -= v; credit(G, c.to, v, "quote"); fx(G, { k: "pay", from: p, to: c.to, amount: v, why: "quote" }); got.push(pname(G, c.to) + " " + fmt(v)); }
+  }
+  if (P.money > 0) { const v = P.money; P.money = 0; fx(G, { k: "pay", from: p, to: null, amount: v, why: P.loan ? "loanpay" : "bankrupt" }); }
+  const props = owns(G, p);
+  for (const i of props) { delete G.owner[i]; delete G.mortgaged[i]; }
+  for (const c of P.cards) G.decks.chance.push(c);
+  const open = claims.filter(c => c.left > 0);
+  if (G.rules.auction && props.length) {
+    G.auctionQueue.push(...props);
+    if (open.length) (G.estates = G.estates || []).push({ p, claims: open, fields: props.slice() });
+  }
+  log(G, p, pname(G, p) + " ist pleite. Insolvenzverfahren: " + (got.length ? "Quote für " + got.join(", ") + ". " : "Für die Gläubiger bleibt kein Bargeld. ") +
+    (props.length ? (G.rules.auction ? "Die Firmen werden versteigert" + (open.length ? ", der Erlös geht an die Gläubiger." : ".") : "Die Firmen gehen an die Bank.") : ""));
+  return claims.length ? claims[0].to : null;
+}
 function goBankrupt(G, p) {
-  const d = G.debts[0], P = G.players[p], to = d && d.p === p ? d.to : null;
-  let cash = P.money + shareValue(G, p);
+  const P = G.players[p];
+  if (G.rules.estate) {
+    const to = goEstate(G, p);
+    P.money = 0; P.cards = []; P.shares = {}; P.loan = 0; P.evaded = 0; P.bankrupt = true; P.jail = false; P.out = ++G.bankrupts;
+    G.debts = G.debts.filter(x => x.p !== p);
+    if (G.tax && G.tax.p === p) G.tax = null;
+    if (G.taxQ) G.taxQ = G.taxQ.filter(T => T.p !== p);
+    if (G.auction) { G.auction.active = G.auction.active.filter(q => q !== p); }
+    fx(G, { k: "bankrupt", p, to });
+    return;
+  }
+  const d = G.debts[0], to = d && d.p === p ? d.to : null;
+  let cash = P.money + shareValue(G, p) + (P.seed || 0);
+  P.seed = 0;
   for (const i of owns(G, p)) { const n = levels(G, i); if (n) { cash += Math.floor(housePrice(i) / 2) * n; delete G.houses[i]; } }
   const props = owns(G, p);
   if (to != null) {
@@ -708,6 +967,7 @@ function goBankrupt(G, p) {
   P.money = 0; P.cards = []; P.shares = {}; P.loan = 0; P.evaded = 0; P.bankrupt = true; P.jail = false; P.out = ++G.bankrupts;
   G.debts = G.debts.filter(x => x.p !== p);
   if (G.tax && G.tax.p === p) G.tax = null;
+  if (G.taxQ) G.taxQ = G.taxQ.filter(T => T.p !== p);
   if (G.auction) { G.auction.active = G.auction.active.filter(q => q !== p); }
   fx(G, { k: "bankrupt", p, to });
 }
@@ -766,6 +1026,7 @@ const ACTIONS = {
     P.money -= cost; G.owner[i] = p; G.buy = null;
     fx(G, { k: "buy", p, field: i, amount: cost });
     log(G, p, pname(G, p) + " kauft " + FIELDS[i].name + " für " + fmt(cost) + ".");
+    seedOnBuy(G, p, i);
     resume(G);
   },
   decline(G) {
@@ -797,24 +1058,21 @@ const ACTIONS = {
     if (!A.active.length || A.active.every(q => q === A.bidder)) { endAuction(G); return; }
     auctionNext(G);
   },
-  tax(G, { mode }) {
+  tax(G, { mode, auto }) {
     if (G.phase !== "tax" || !G.tax) return "Gerade ist keine Steuer fällig.";
-    const T = G.tax, p = T.p, P = G.players[p], opt = taxOptions(G, p, T.due).find(o => o.mode === mode);
-    if (!opt) return "Diese Möglichkeit gibt es nicht.";
-    G.tax = null;
-    const f = FIELDS[T.field];
-    if (mode === "honest") log(G, p, pname(G, p) + " zahlt " + f.name + " ehrlich: " + fmt(opt.pay) + ".");
-    else if (mode === "advisor") log(G, p, pname(G, p) + " lässt den Steuerberater rechnen und zahlt " + fmt(opt.pay) + " statt " + fmt(T.due) + ".");
-    pay(G, p, null, opt.pay, "tax");
-    if (mode === "evade") {
-      const chance = auditChance(G, p, true);
-      P.evaded += T.due - opt.pay; P.evadedAge = 0; P.suspicion = (P.suspicion || 0) + 15;
-      log(G, p, pname(G, p) + " gibt weniger an und zahlt nur " + fmt(opt.pay) + ".");
-      fx(G, { k: "evade", p, chance });
-      if (rnd() * 100 < chance) caught(G, p, "bei der Steuererklärung");
-      else fx(G, { k: "escaped", p });
-    }
+    const T = G.tax, p = T.p;
+    if (!taxOptions(G, p, T.due).find(o => o.mode === mode)) return "Diese Möglichkeit gibt es nicht.";
+    G.tax = (G.taxQ || []).shift() || null;
+    if (auto) { G.players[p].taxAuto = mode; fx(G, { k: "taxAuto", p, mode }); }
+    payTax(G, T, mode);
     resume(G);
+  },
+  taxPlan(G, { mode }) {
+    const p = manager(G);
+    if (p == null) return "Jetzt geht das nicht.";
+    if (mode && !["honest", "advisor", "evade"].includes(mode)) return "Unbekannte Strategie.";
+    G.players[p].taxAuto = mode || null;
+    fx(G, { k: "taxAuto", p, mode: mode || null });
   },
   stock(G, { sector, n }) {
     const p = manager(G);
@@ -857,8 +1115,7 @@ const ACTIONS = {
     if (err) return err;
     G.players[p].money -= housePrice(field);
     G.houses[field] = (G.houses[field] || 0) + 1;
-    const hotel = G.houses[field] > G.rules.hotelAfter, s = FIELDS[field].group;
-    G.market.built[s] = (G.market.built[s] || 0) + 1;
+    const hotel = G.houses[field] > G.rules.hotelAfter;
     fx(G, { k: "build", p, field, hotel });
     log(G, p, pname(G, p) + (hotel ? " baut die Konzernzentrale " : " baut aus: ") + FIELDS[field].name + ".");
     afterManage(G);
@@ -896,6 +1153,42 @@ const ACTIONS = {
     G.players[p].money -= unmortgageCost(G, field); delete G.mortgaged[field];
     fx(G, { k: "unmortgage", p, field });
     log(G, p, pname(G, p) + " löst die Hypothek auf " + FIELDS[field].name + " ab.");
+  },
+  seedMode(G, { mode }) {
+    const p = manager(G), P = p != null ? G.players[p] : null;
+    if (!P || !P.seed) return "Du hast kein Startdepot.";
+    if (!["first", "split", "manual"].includes(mode)) return "Unbekannte Wahl.";
+    P.seedMode = mode;
+    fx(G, { k: "seedMode", p, mode });
+    log(G, p, pname(G, p) + (mode === "manual" ? " legt das Startdepot selbst an." : mode === "split" ? " teilt das Startdepot auf die ersten zwei Firmen auf." : " legt das Startdepot in der Branche der ersten Firma an."));
+    // bereits gekaufte Firmen zählen sofort
+    if (mode !== "manual") for (const i of owns(G, p).filter(i => FIELDS[i].t === "company")) { if (!P.seed) break; seedOnBuy(G, p, i); }
+  },
+  seedInvest(G, { sector, n }) {
+    const p = manager(G), P = p != null ? G.players[p] : null;
+    if (!P || !P.seed) return "Dein Startdepot ist leer.";
+    if (!SECTORS[sector]) return "Unbekannte Branche.";
+    n = Math.round(+n) || 0;
+    const pr = price(G, sector);
+    if (n < 1) n = Math.floor(P.seed / pr);
+    if (n < 1) return "Für eine " + SECTORS[sector].name + "-Aktie reicht das Depot nicht (" + fmt(pr) + ").";
+    if (sharesFree(G, sector) < 1) return "Alle " + SECTORS[sector].name + "-Aktien sind vergeben.";
+    if (n * pr > P.seed) return "So viel ist nicht im Depot.";
+    if (!P.seedMode) P.seedMode = "manual";
+    if (!seedBuy(G, p, sector, n * pr)) return "Das hat nicht geklappt.";
+  },
+  takeover(G, { field }) {
+    const p = manager(G);
+    if (p == null || G.phase === "debt" || G.phase === "buy") return "Jetzt kannst du keine Firma übernehmen.";
+    const err = takeoverError(G, p, field);
+    if (err) return err;
+    const o = G.owner[field], cost = takeoverPrice(G, field), P = G.players[p];
+    P.takeTurn = G.turn;
+    P.money -= cost; credit(G, o, cost, "takeover");
+    G.owner[field] = p;
+    fx(G, { k: "pay", from: p, to: o, amount: cost, why: "takeover" });
+    fx(G, { k: "takeover", p, from: o, field, amount: cost });
+    log(G, p, pname(G, p) + " übernimmt mit der Aktienmehrheit " + FIELDS[field].name + " von " + pname(G, o) + " für " + fmt(cost) + ".");
   },
   propose(G, { to, give, get }) {
     if (!["roll", "post", "debt"].includes(G.phase)) return "Jetzt kann nicht gehandelt werden.";
@@ -1046,35 +1339,125 @@ function raiseStep(G, p) {
   if (rest.length) return { type: "mortgage", field: rest[0] };
   return null;
 }
-/** Börse: kaufen, wenn Geld übrig ist und der Markt passt; verkaufen in der Krise */
+/** verbleibende Runden (geschätzt) */
+const roundsLeft = G => G.rules.endMode === "rounds" ? Math.max(1, G.rules.endRounds - G.round + 1) : 14;
+const LAND = 0.028;   // Chance je Zug, auf einem bestimmten Feld zu landen (grob)
+/** Mieteinnahmen einer Branche je Runde, getrennt nach Vermieter */
+function sectorFlow(G, s) {
+  const act = active(G), by = {};
+  for (const i of SECTOR_FIELDS[s]) {
+    const o = G.owner[i];
+    if (o == null || G.mortgaged[i] || G.players[o].bankrupt) continue;
+    by[o] = (by[o] || 0) + rentOf(G, i, 7) * LAND;
+  }
+  return { by, n: act.length };
+}
+/** Wert einer Aktie für p bis zum Spielende: Gewinnbeteiligung, eigene Ersparnis, Dividende, Kurs */
+function shareWorth(G, p, s) {
+  const L = roundsLeft(G), r = cutRate(G), F = sectorFlow(G, s), R = rulesFor(G, p);
+  let v = 0;
+  for (const [o, f] of Object.entries(F.by)) {
+    if (+o === p) continue;
+    v += f * (F.n - 2) * r * L * 0.8;   // andere zahlen an o – ich kassiere mit
+    v += f * r * L * 0.8;               // ich zahle weniger, wenn ich selbst lande
+  }
+  if (F.by[p]) v += F.by[p] * (F.n - 1) * r * L * 0.35;   // eigene Branche: Abfluss an fremde Aktionäre verhindern
+  v += price(G, s) * R.divRate / 100 * CYCLE[G.market.cycle].div * L / 6;
+  return v + price(G, s) * 0.97;
+}
+/** Lohnt sich eine Übernahme? Gewinn = Mehrwert der Firma minus Preis */
+function takeGain(G, p, i) { return fieldValue(G, p, i) - takeoverPrice(G, i); }
+/** Bedrohung: Einem Gegner fehlt genau meine Firma zur ganzen Branche und er könnte die Mehrheit bekommen.
+ *  Liefert die Zahl der Aktien, mit denen p die Übernahme sicher blockiert (0 = keine Gefahr). */
+function blockTarget(G, p, s) {
+  const gf = SECTOR_FIELDS[s];
+  if (!G.rules.takeover || !gf.some(i => G.owner[i] === p)) return 0;
+  const qs = [...new Set(gf.filter(i => G.owner[i] !== p).map(i => G.owner[i]))];
+  if (qs.length !== 1 || qs[0] == null || G.players[qs[0]].bankrupt) return 0;
+  const Q = G.players[qs[0]], P = G.players[p];
+  if ((Q.shares[s] || 0) + sharesFree(G, s) + (P.shares[s] || 0) < majority(G)) return 0;
+  return G.rules.shareCap - majority(G) + 1;
+}
+const blockNeed = (G, p, s) => Math.max(0, blockTarget(G, p, s) - (G.players[p].shares[s] || 0));
+/** Börse: Aktien nach ihrem Wert kaufen, Mehrheiten anstreben oder blockieren, verkaufen in der Krise */
 function stockStep(G, p) {
-  const P = G.players[p], R = rulesFor(G, p), M = G.market, res = reserve(G, p);
+  const P = G.players[p], R = rulesFor(G, p), M = G.market, res = reserve(G, p), easy = P.level === "easy";
   if (P.stockTurn === G.turn && P.stockOps >= 3) return null;
   const mark = () => { if (P.stockTurn !== G.turn) { P.stockTurn = G.turn; P.stockOps = 0; } P.stockOps++; };
-  const cy = CYCLE[M.cycle].id;
-  // Verkaufen: Krise oder fallende Kurse
+  const cy = CYCLE[M.cycle].id, L = roundsLeft(G), fee = R.stockFee / 100;
+  const keep = s => blockTarget(G, p, s) > 0;
+  // Verkaufen: Aktie ist deutlich weniger wert als ihr Kurs (Krise, fallende Kurse)
   for (const s of SECTOR_ORDER) {
     const n = P.shares[s] || 0;
     if (!n) continue;
-    if ((cy === "krise" && SECTORS[s].beta > 0.8) || (change(G, s) < -8 && P.level !== "easy")) { mark(); return { type: "stock", sector: s, n: -n }; }
+    const w = shareWorth(G, p, s), pr = price(G, s);
+    const fear = (cy === "krise" && SECTORS[s].beta > 0.8) || (change(G, s) < -8 && !easy);
+    if ((fear && w < pr * 1.05 || w < pr * 0.88) && !keep(s) && !(P.shares[s] >= majority(G) && takeoverTargets(G, p).some(i => FIELDS[i].group === s))) {
+      mark(); return { type: "stock", sector: s, n: -n };
+    }
   }
-  // Geld für freie Felder zurückhalten, solange noch viel zu kaufen ist
   const unowned = BUYABLE.filter(i => G.owner[i] == null).length;
-  const spare = P.money - res - Math.min(900, unowned * 35) - 300;
-  if (cy === "krise" || spare < 150) return null;
-  // Kaufen: günstige oder steigende Branchen, je nach Konjunktur
+  const spare = P.money - res - Math.min(700, unowned * 25) - 150;
+  if (spare < 80) return null;
   let best = null;
   for (const s of SECTOR_ORDER) {
-    const X = SECTORS[s], pr = price(G, s);
-    const score = (cy === "boom" ? X.beta : 1 - X.beta * 0.3) * 0.5 + change(G, s) / 20 + (100 - M.idx[s]) / 120 + R.divRate / 10 + (P.level === "easy" ? rnd() : rnd() * 0.6);
-    if (!best || score > best.score) best = { s, score, pr };
+    const free = sharesFree(G, s), have = P.shares[s] || 0;
+    if (!free) continue;
+    const pr = price(G, s), cost = pr * (1 + fee);
+    let worth = shareWorth(G, p, s) * (easy ? 0.8 + rnd() * 0.4 : 0.95 + rnd() * 0.1);
+    let want = 0, extra = 0;
+    // Mehrheit für eine Übernahme
+    if (R.takeover !== false && G.rules.takeover) {
+      const gf = SECTOR_FIELDS[s], need = majority(G) - have;
+      if (need > 0 && need <= free) {
+        const gain = Math.max(0, ...gf.filter(i => G.owner[i] != null && G.owner[i] !== p && !G.mortgaged[i] && !hasMonopoly(G, G.owner[i], s)).map(i => takeGain(G, p, i)));
+        if (gain > 60 && gf.some(i => G.owner[i] === p)) { extra = gain / need; want = need; }
+      }
+      const b = blockNeed(G, p, s);
+      if (b > 0 && b <= free) {
+        const rival = G.owner[gf.find(i => G.owner[i] !== p)];
+        const loss = threat(G, p, { ...G.owner, ...Object.fromEntries(gf.map(i => [i, rival])) }) - threat(G, p, G.owner);
+        if (loss * 0.7 / b > extra) { extra = loss * 0.7 / b; want = b; }
+      }
+    }
+    const score = (worth + extra) / cost;
+    if (score < 1.08) continue;
+    if (!best || score > best.score) best = { s, score, cost, want, extra };
   }
-  if (!best || best.score < 0.55) return null;
-  const budget = Math.min(spare, 250 + rnd() * 450);
-  const n = Math.floor(budget / (best.pr * (1 + R.stockFee / 100)));
+  if (!best) return null;
+  const budget = best.want ? Math.min(spare + (best.extra > 100 ? 200 : 0), best.want * best.cost) : Math.min(spare, 150 + rnd() * 350);
+  const n = Math.min(sharesFree(G, best.s), best.want || 4, Math.floor(budget / best.cost));
   if (n < 1) return null;
   mark();
   return { type: "stock", sector: best.s, n };
+}
+/** Übernahme oder Abwehr */
+function takeoverStep(G, p) {
+  const P = G.players[p], res = reserve(G, p);
+  if (!G.rules.takeover) return null;
+  let best = null;
+  for (const i of takeoverTargets(G, p)) {
+    const cost = takeoverPrice(G, i), gain = takeGain(G, p, i);
+    if (P.money - cost < res * 0.7 || gain < 40) continue;
+    if (!best || gain > best.gain) best = { i, gain };
+  }
+  if (best) return { type: "takeover", field: best.i };
+  // Abwehr: Hat ein Gegner die Mehrheit und fehlt ihm genau meine Firma, belaste ich sie mit einer Hypothek
+  if (P.level === "easy") return null;
+  for (const s of SECTOR_ORDER) {
+    const gf = SECTOR_FIELDS[s], mine = gf.filter(i => G.owner[i] === p && !G.mortgaged[i]);
+    if (mine.length !== 1) continue;
+    const others = gf.filter(i => G.owner[i] !== p), qs = [...new Set(others.map(i => G.owner[i]))];
+    if (qs.length !== 1 || qs[0] == null || G.players[qs[0]].bankrupt) continue;
+    if ((G.players[qs[0]].shares[s] || 0) >= majority(G) && !canMortgage(G, p, mine[0])) return { type: "mortgage", field: mine[0] };
+  }
+  return null;
+}
+/** Hypothek nicht ablösen, solange ein Gegner mit Aktienmehrheit die Firma sonst übernehmen könnte */
+function underThreat(G, p, i) {
+  const f = FIELDS[i];
+  if (!f.group || !G.rules.takeover) return false;
+  return G.players.some((Q, q) => q !== p && !Q.bankrupt && (Q.shares[f.group] || 0) >= majority(G));
 }
 function manageStep(G, p) {
   const P = G.players[p], res = reserve(G, p), R = rulesFor(G, p);
@@ -1084,7 +1467,8 @@ function manageStep(G, p) {
     const ga = FIELDS[a].group && hasMonopoly(G, p, FIELDS[a].group) ? 0 : 1, gb = FIELDS[b].group && hasMonopoly(G, p, FIELDS[b].group) ? 0 : 1;
     return ga - gb || FIELDS[a].price - FIELDS[b].price;
   });
-  for (const i of mort) if (P.money - unmortgageCost(G, i) >= res + 100 && (FIELDS[i].group && hasMonopoly(G, p, FIELDS[i].group) || P.money > 900)) return { type: "unmortgage", field: i };
+  const tk = takeoverStep(G, p); if (tk) return tk;
+  for (const i of mort) if (P.money - unmortgageCost(G, i) >= res + 100 && (FIELDS[i].group && hasMonopoly(G, p, FIELDS[i].group) || P.money > 900) && !underThreat(G, p, i)) return { type: "unmortgage", field: i };
   const groups = SECTOR_ORDER.filter(g => hasMonopoly(G, p, g) && !SECTOR_FIELDS[g].some(i => G.mortgaged[i]));
   groups.sort((a, b) => weightOf(G, b) - weightOf(G, a));
   for (const g of groups) {
@@ -1096,8 +1480,8 @@ function manageStep(G, p) {
     // Kredit für den Ausbau, wenn die Zinsen günstig sind
     const i = gf.find(j => !canBuild(G, p, j) || G.players[p].money < housePrice(j));
     if (i != null && R.loans && loanRate(G, p) <= 8 && (G.houses[i] || 0) < 3 && P.loan < 1500) {
-      const room = loanRoom(G, p);
-      if (room >= 200 && P.money < housePrice(i) + res) return { type: "loan", amount: Math.min(room, Math.ceil((housePrice(i) * 2 + res - P.money) / 100) * 100) };
+      const room = loanRoom(G, p), amt = Math.min(room, Math.ceil((housePrice(i) * 2 + res - P.money) / 100) * 100);
+      if (room >= 200 && P.money < housePrice(i) + res && (!G.rules.rating || ratingOf(G, p, amt).add <= 1)) return { type: "loan", amount: amt };
     }
   }
   if (R.market) { const st = stockStep(G, p); if (st) return st; }

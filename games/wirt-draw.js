@@ -399,7 +399,7 @@ function marketScreen(g, G, opts) {
     g.textAlign = "left"; g.fillStyle = "#eef3f8"; fitFont(g, X.name, 1.45, 0.21, "700", SANS); g.fillText(X.name, P_X + 0.8, my);
     const up = ch >= 0, col = up ? "#58d27a" : "#ff6f61";
     spark(g, P_X + 2.45, y + 0.08, 2.85, ROW - 0.16, h, col, up ? "rgba(88,210,122,.12)" : "rgba(255,111,97,.12)");
-    g.textAlign = "right"; g.fillStyle = "#fff"; g.font = "800 0.22px " + SANS; g.fillText(nf.format(Math.round(M.idx[s])) + " €", P_X + 6.55, my);
+    g.textAlign = "right"; g.fillStyle = "#fff"; g.font = "800 0.22px " + SANS; g.fillText(nf.format(sharePrice(G, s)) + " €", P_X + 6.55, my);
     g.fillStyle = col; g.font = "700 0.19px " + SANS; g.fillText(pctS(ch), P_X + P_W - 0.18, my);
     if (opts.flash && opts.flash[s]) {
       const a = opts.flash[s]; g.fillStyle = (opts.flash[s + ":up"] ? "rgba(88,210,122," : "rgba(255,111,97,") + (0.22 * a) + ")"; g.fillRect(P_X + 0.06, y, P_W - 0.12, ROW);
@@ -415,6 +415,12 @@ function marketScreen(g, G, opts) {
   g.restore();
 }
 
+/** Aktienkurs wie in der Engine: Marktstimmung × Substanz (Ausbau, ganze Branche in einer Hand) */
+function sharePrice(G, s) {
+  const ids = FIELDS.map((f, i) => f.group === s ? i : -1).filter(i => i >= 0), HA = G.rules.hotelAfter;
+  const lv = ids.reduce((n, i) => { const k = G.houses[i] || 0; return n + (k > HA ? HA + 1 : k); }, 0), o = G.owner[ids[0]];
+  return Math.max(1, Math.round(G.market.idx[s] * (1 + 0.04 * lv + (o != null && ids.every(i => G.owner[i] === o) ? 0.1 : 0))));
+}
 /**
  * Brett zeichnen. opts: { G, cam, t, hover, sel, hl, tokens: {p: {x,y,lift}}, dice: {d:[a,b], roll:0..1}, active, flash, dpr }
  */
