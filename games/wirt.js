@@ -5,7 +5,7 @@
 // Spielstand (über ctx.save):
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke), last (Einstellungen) }
 // =====================================================================
-import * as E from "./wirt-engine.js?v=3";
+import * as E from "./wirt-engine.js?v=4";
 import * as U from "./stats-ui.js?v=1";
 import { snapshot, pushHistory } from "./stats.js?v=1";
 import * as D from "./wirt-draw.js?v=2";
@@ -928,7 +928,7 @@ export function mount(root, ctx) {
       btn("🏢 Verwalten", () => openUser("manage"), "btn ghost sm", { disabled: !E.owns(G, p).length }),
       btn("📈 Börse", () => openUser("market"), "btn ghost sm"),
       btn("🏦 Bank", () => { sheetP = null; openUser("bank"); }, "btn ghost sm"),
-      btn("🤝 Handeln", () => openUser("trade"), "btn ghost sm", { disabled: !["roll", "post", "debt"].includes(phase) }));
+      btn("🤝 Handeln", () => openUser("trade"), "btn ghost sm", { disabled: !["roll", "post", "buy", "debt"].includes(phase) }));
     function renderActions() {
       const box = actionsEl; box.textContent = "";
       if (G.phase === "over") {
@@ -955,8 +955,8 @@ export function mount(root, ctx) {
             h("div", { class: "is-row is-wrap" },
               btn("Kaufen für " + fmt(f.price), () => humanAct({ type: "buy" }), "btn", { disabled: !can }),
               btn(R.auction ? "Versteigern" : "Nicht kaufen", () => humanAct({ type: "decline" }), "btn ghost")),
-            !can ? h("div", { class: "is-warn" }, "Dir fehlen " + fmt(f.price - P.money) + ". Verkaufe Aktien, nimm einen Kredit oder eine Hypothek auf.") : null,
-            !can ? manageBtns(p, G.phase) : null);
+            !can ? h("div", { class: "is-warn" }, "Dir fehlen " + fmt(f.price - P.money) + ". Verkaufe Aktien, nimm einen Kredit oder eine Hypothek auf oder handle mit anderen – danach kannst du kaufen.") : null,
+            manageBtns(p, G.phase));
           break;
         }
         case "auction":
@@ -1097,7 +1097,7 @@ export function mount(root, ctx) {
       else if (userModal === "market") { key = "market"; build = marketModal; }
       else if (userModal === "bank" && (sheetP != null || mgr() != null)) { key = "bank:" + (sheetP != null ? sheetP : "m"); build = bankModal; }
       else if (userModal === "manage" && mgr() != null) { key = "manage"; build = manageModal; }
-      else if (userModal === "trade" && mgr() != null && ["roll", "post", "debt"].includes(G.phase)) { key = "trade"; build = tradeModal; }
+      else if (userModal === "trade" && mgr() != null && ["roll", "post", "buy", "debt"].includes(G.phase)) { key = "trade"; build = tradeModal; }
       else if (G.phase === "offer" && !G.players[G.who].bot && !busy()) { key = "offer"; build = offerModal; }
       else if (userModal) { userModal = null; sheetP = null; }
       if (key && key === modalKey && LIVE.test(key)) {
@@ -1213,7 +1213,7 @@ export function mount(root, ctx) {
     }
     function manageModal(box) {
       const p = mgr(), P = G.players[p];
-      mHead(box, "🏢 Besitz verwalten – " + P.name, "Bargeld " + fmt(P.money) + (G.phase === "debt" ? " · fällig: " + fmt(G.debts[0].amount) : "") + (G.rules.limitHouses ? " · Bank: " + E.bankStock(G).houses + " Stufen, " + E.bankStock(G).hotels + " Zentralen" : ""));
+      mHead(box, "🏢 Besitz verwalten – " + P.name, "Bargeld " + fmt(P.money) + (G.phase === "debt" ? " · fällig: " + fmt(G.debts[0].amount) : "") + (G.phase === "buy" && G.buy != null ? (P.money >= F[G.buy].price ? " · genug für " + F[G.buy].name + " ✓" : " · für " + F[G.buy].name + " fehlen noch " + fmt(F[G.buy].price - P.money)) : "") + (G.rules.limitHouses ? " · Bank: " + E.bankStock(G).houses + " Stufen, " + E.bankStock(G).hotels + " Zentralen" : ""));
       const mine = E.owns(G, p);
       const lists = [...E.SECTOR_ORDER.map(g => ({ name: E.SECTORS[g].icon + " " + E.SECTORS[g].name, color: E.SECTORS[g].color, ids: E.SECTOR_FIELDS[g], g })), { name: "Kraftwerke", color: "#3d4b5c", ids: E.PLANT_FIELDS }, { name: "Werke", color: "#8f9aa3", ids: E.UTILS }];
       const body = h("div", { class: "mo-mlist" });

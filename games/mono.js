@@ -5,7 +5,7 @@
 // Spielstand (über ctx.save):
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke), last (Einstellungen) }
 // =====================================================================
-import * as E from "./mono-engine.js?v=5";
+import * as E from "./mono-engine.js?v=6";
 import * as U from "./stats-ui.js?v=1";
 import { snapshot, pushHistory } from "./stats.js?v=1";
 import * as D from "./mono-draw.js?v=1";
@@ -786,7 +786,7 @@ export function mount(root, ctx) {
       if (busy()) { put(box, h("div", { class: "is-wait" }, "…")); return; }
       const R = E.rulesOf(G, p), manageBtns = () => h("div", { class: "is-row is-wrap" },
         btn("🏠 Verwalten", () => openUser("manage"), "btn ghost", { disabled: !E.owns(G, p).length }),
-        btn("🤝 Handeln", () => openUser("trade"), "btn ghost", { disabled: !["roll", "post", "debt"].includes(G.phase) }));
+        btn("🤝 Handeln", () => openUser("trade"), "btn ghost", { disabled: !["roll", "post", "buy", "debt"].includes(G.phase) }));
       switch (G.phase) {
         case "roll":
           put(box, h("div", { class: "is-hand-h" }, P.name + (P.jail ? " – im Gefängnis" : G.rolled ? " – Pasch!" : " ist am Zug")));
@@ -802,8 +802,8 @@ export function mount(root, ctx) {
             h("div", { class: "is-row is-wrap" },
               btn("Kaufen für " + fmt(f.price), () => humanAct({ type: "buy" }), "btn", { disabled: !can }),
               btn(R.auction ? "Versteigern" : "Nicht kaufen", () => humanAct({ type: "decline" }), "btn ghost")),
-            !can ? h("div", { class: "is-warn" }, "Dir fehlen " + fmt(f.price - P.money) + ". Mit Hypotheken oder Hausverkäufen kannst du Geld beschaffen.") : null,
-            !can ? btn("🏠 Geld beschaffen", () => openUser("manage"), "btn ghost") : null);
+            !can ? h("div", { class: "is-warn" }, "Dir fehlen " + fmt(f.price - P.money) + ". Mit Hypotheken, Hausverkäufen oder einem Handel kannst du Geld beschaffen – danach kannst du kaufen.") : null,
+            manageBtns());
           break;
         }
         case "auction":
@@ -899,7 +899,7 @@ export function mount(root, ctx) {
       else if (userModal === "settings") { key = "settings"; build = settingsModal; }
       else if (userModal === "rules") { key = "rules"; build = rulesModal; }
       else if (userModal === "manage" && mgr() != null) { key = "manage:" + G.phase; build = manageModal; }
-      else if (userModal === "trade" && mgr() != null && ["roll", "post", "debt"].includes(G.phase)) { key = "trade"; build = tradeModal; }
+      else if (userModal === "trade" && mgr() != null && ["roll", "post", "buy", "debt"].includes(G.phase)) { key = "trade"; build = tradeModal; }
       else if (G.phase === "offer" && !G.players[G.who].bot && !busy()) { key = "offer"; build = offerModal; }
       else if (userModal) { userModal = null; }
       if (key === modalKey && key !== "manage:" + G.phase) { if (!key && !modalEl.hidden) { modalEl.hidden = true; modalEl.textContent = ""; } return; }
@@ -915,7 +915,7 @@ export function mount(root, ctx) {
     const closeBtn = () => btn("Schließen", closeUser);
     function manageModal(box) {
       const p = mgr(), P = G.players[p];
-      mHead(box, "🏠 Besitz verwalten – " + P.name, "Bargeld " + fmt(P.money) + (G.phase === "debt" ? " · fällig: " + fmt(G.debts[0].amount) : "") + " · Bank: " + (G.rules.limitHouses ? E.bankStock(G).houses + " Häuser, " + E.bankStock(G).hotels + " Hotels" : "Häuser unbegrenzt"));
+      mHead(box, "🏠 Besitz verwalten – " + P.name, "Bargeld " + fmt(P.money) + (G.phase === "debt" ? " · fällig: " + fmt(G.debts[0].amount) : "") + (G.phase === "buy" && G.buy != null ? (P.money >= F[G.buy].price ? " · genug für " + F[G.buy].name + " ✓" : " · für " + F[G.buy].name + " fehlen noch " + fmt(F[G.buy].price - P.money)) : "") + " · Bank: " + (G.rules.limitHouses ? E.bankStock(G).houses + " Häuser, " + E.bankStock(G).hotels + " Hotels" : "Häuser unbegrenzt"));
       const mine = E.owns(G, p);
       const lists = [...E.GROUP_ORDER.map(g => ({ name: E.GROUPS[g].name, color: E.GROUPS[g].color, ids: E.GROUP_FIELDS[g], g })), { name: "Bahnhöfe", color: "#2d2a26", ids: E.RAILS }, { name: "Werke", color: "#8f9aa3", ids: E.UTILS }];
       const body = h("div", { class: "mo-mlist" });

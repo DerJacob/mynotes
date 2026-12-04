@@ -648,7 +648,7 @@ const ACTIONS = {
     log(G, p, pname(G, p) + " löst die Hypothek auf " + FIELDS[field].name + " ab.");
   },
   propose(G, { to, give, get }) {
-    if (!["roll", "post", "debt"].includes(G.phase)) return "Jetzt kann nicht gehandelt werden.";
+    if (!["roll", "post", "buy", "debt"].includes(G.phase)) return "Jetzt kann nicht gehandelt werden.";
     const from = G.phase === "debt" ? G.who : G.cur;
     const o = { from, to, give: normSide(give), get: normSide(get) };
     const err = tradeError(G, o);

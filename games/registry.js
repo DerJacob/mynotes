@@ -108,7 +108,7 @@ export const GAMES = [
     emoji: "🎩",
     desc: "Straßen kaufen, Häuser und Hotels bauen, Miete kassieren – von der Badstraße bis zur Schlossallee.",
     more: "Das klassische deutsche Brett mit den offiziellen Regeln: Versteigerungen, Handel, Hypotheken, gleichmäßiges Bauen mit begrenzten Häusern, Gefängnis und Bankrott. Ereignis- und Gemeinschaftskarten mit eigenen Texten. Bots, die bieten und handeln, mehrere Menschen an einem Gerät und ein Regel-Editor mit Hausregel-Vorlagen (Frei-Parken-Topf, Kurzspiel, Zeitlimit).",
-    load: () => import("./mono.js?v=5"),
+    load: () => import("./mono.js?v=6"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
@@ -126,7 +126,7 @@ export const GAMES = [
     emoji: "📈",
     desc: "Monopoly mit echter Wirtschaft: Aktienkurse, Konjunktur, Energie und Heizkosten, Kredite – und Steuern, bei denen man tricksen kann.",
     more: "Eigenes Brett mit acht Branchen von Handwerk bis Tech, deren Kurse die Mieten bestimmen. Konjunktur und Leitzins schwanken, Jahreszeiten treiben die Heizkosten, Kohle-, Gas-, Solar- und Windkraftwerke liefern Strom. Aktien mit Dividende, Bankkredite, Umsatz als passives Einkommen und eine Quartalsabrechnung über dem Start. Bei der Steuer: ehrlich, Steuerberater oder Tricksen mit Prüfungsrisiko. Bots, die handeln und spekulieren, Regel-Editor mit Vorlagen.",
-    load: () => import("./wirt.js?v=3"),
+    load: () => import("./wirt.js?v=4"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
