@@ -5,7 +5,7 @@
 // Spielstand (über ctx.save):
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke), last (Einstellungen) }
 // =====================================================================
-import * as E from "./mono-engine.js?v=6";
+import * as E from "./mono-engine.js?v=7";
 import * as U from "./stats-ui.js?v=1";
 import { snapshot, pushHistory } from "./stats.js?v=1";
 import * as D from "./mono-draw.js?v=1";
@@ -727,6 +727,7 @@ export function mount(root, ctx) {
     // ---------- Anzeigen ----------
     function toast(text, strong = false) {
       if (!text) return;
+      text = E.duText(text);   // wer „Du“ heißt, wird auch so angesprochen
       toastEl.textContent = text; toastEl.hidden = false; toastEl.classList.toggle("strong", strong);
       clearTimeout(toastTimer); toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2600);
     }
@@ -798,11 +799,14 @@ export function mount(root, ctx) {
           break;
         case "buy": {
           const i = G.buy, f = F[i], can = P.money >= f.price;
-          put(box, h("div", { class: "is-hand-h" }, f.name + " ist frei"), deedCard(i, G, { small: true }),
+          // GEÄNDERT: Knöpfe zuerst – am Handy ohne Scrollen erreichbar, die Karte darunter
+          put(box, h("div", { class: "is-hand-h" }, f.name + " ist frei"),
             h("div", { class: "is-row is-wrap" },
               btn("Kaufen für " + fmt(f.price), () => humanAct({ type: "buy" }), "btn", { disabled: !can }),
               btn(R.auction ? "Versteigern" : "Nicht kaufen", () => humanAct({ type: "decline" }), "btn ghost")),
             !can ? h("div", { class: "is-warn" }, "Dir fehlen " + fmt(f.price - P.money) + ". Mit Hypotheken, Hausverkäufen oder einem Handel kannst du Geld beschaffen – danach kannst du kaufen.") : null,
+            buyHint(i, p),
+            deedCard(i, G, { small: true }),
             manageBtns());
           break;
         }
@@ -824,6 +828,20 @@ export function mount(root, ctx) {
           break;
         case "offer": put(box, h("div", { class: "is-hand-h" }, "Handelsangebot"), h("div", { class: "is-muted is-small" }, "Siehe Fenster.")); break;
       }
+    }
+    /** Kurzer Hinweis beim Kauf: vervollständigt er eine Farbe, blockiert er jemanden? */
+    function buyHint(i, p) {
+      const f = F[i];
+      const list = f.group ? E.GROUP_FIELDS[f.group] : f.t === "rail" ? E.RAILS : E.UTILS;
+      const mine = list.filter(j => G.owner[j] === p).length;
+      const others = [...new Set(list.filter(j => j !== i && G.owner[j] != null && G.owner[j] !== p).map(j => G.owner[j]))];
+      let t = null;
+      if (f.group && mine === list.length - 1) t = "✨ Damit hast du alle Straßen der Farbe " + E.GROUPS[f.group].name + " – dann kannst du bauen.";
+      else if (f.group && others.length === 1 && list.filter(j => G.owner[j] === others[0]).length === list.length - 1) t = "🛑 " + G.players[others[0]].name + " fehlt nur noch diese Straße zur ganzen Farbe.";
+      else if (f.t === "rail" && mine) t = "🚂 Dein " + (mine + 1) + ". Bahnhof – Miete dann " + fmt([25, 50, 100, 200][mine]) + ".";
+      else if (f.t === "util" && mine) t = "💡 Dein zweites Werk – Miete dann das Zehnfache der Augen.";
+      else if (f.group && mine) t = "Du hast schon " + mine + " von " + list.length + " Straßen dieser Farbe.";
+      return t ? h("div", { class: "mo-buyhint" }, t) : null;
     }
     /** Versteigerung unten auf dem Brett */
     function renderSheet() {
@@ -868,7 +886,8 @@ export function mount(root, ctx) {
     /** Knöpfe zum Bauen/Verkaufen/Hypothek für Feld i */
     function manageRow(i, p) {
       const f = F[i], row = h("div", { class: "mo-mrow" });
-      const b = (label, a, err, cls = "btn ghost sm") => btn(label, () => { if (humanAct({ type: a, field: i })) renderInfo(); }, cls, { disabled: !!err, title: err || "" });
+      let why = null;   // Grund für den ersten gesperrten Knopf – am Handy gibt es keinen Tooltip
+      const b = (label, a, err, cls = "btn ghost sm") => { if (err && !why) why = err; return btn(label, () => { if (humanAct({ type: a, field: i })) renderInfo(); }, cls, { disabled: !!err, title: err || "" }); };
       if (f.t === "street") {
         const n = G.houses[i] || 0, half = fmt(Math.floor(E.housePrice(i) / 2));
         if (E.hasMonopoly(G, p, f.group) && n <= G.rules.hotelAfter) put(row, b(n === G.rules.hotelAfter ? "🏨 Hotel bauen (" + fmt(E.housePrice(i)) + ")" : "🏠 Haus bauen (" + fmt(E.housePrice(i)) + ")", "build", E.canBuild(G, p, i)));
@@ -876,6 +895,7 @@ export function mount(root, ctx) {
       }
       if (G.mortgaged[i]) put(row, b("Hypothek ablösen (" + fmt(E.unmortgageCost(G, i)) + ")", "unmortgage", G.phase === "debt" ? "Erst die Schulden bezahlen." : E.canUnmortgage(G, p, i)));
       else put(row, b("Hypothek aufnehmen (+" + fmt(E.mortgageValue(i)) + ")", "mortgage", E.canMortgage(G, p, i)));
+      if (why) put(row, h("div", { class: "mo-why" }, "ⓘ " + why));
       return row;
     }
     function renderLog() {
@@ -900,6 +920,7 @@ export function mount(root, ctx) {
       else if (userModal === "rules") { key = "rules"; build = rulesModal; }
       else if (userModal === "manage" && mgr() != null) { key = "manage:" + G.phase; build = manageModal; }
       else if (userModal === "trade" && mgr() != null && ["roll", "post", "buy", "debt"].includes(G.phase)) { key = "trade"; build = tradeModal; }
+      else if (userModal === "counter" && G.phase === "offer" && G.offer && !G.offer.counter && !G.players[G.who].bot) { key = "counter"; build = b => tradeModal(b, true); }
       else if (G.phase === "offer" && !G.players[G.who].bot && !busy()) { key = "offer"; build = offerModal; }
       else if (userModal) { userModal = null; }
       if (key === modalKey && key !== "manage:" + G.phase) { if (!key && !modalEl.hidden) { modalEl.hidden = true; modalEl.textContent = ""; } return; }
@@ -909,7 +930,7 @@ export function mount(root, ctx) {
       }
       modalKey = key;
       modalEl.textContent = ""; modalEl.hidden = !key;
-      if (key) { const box = h("div", { class: "is-mbox" + (key === "trade" ? " mo-wide" : key === "rules" ? " rk-wide" : "") }); modalEl.appendChild(box); build(box); }
+      if (key) { const box = h("div", { class: "is-mbox" + (key === "trade" || key === "counter" ? " mo-wide" : key === "rules" ? " rk-wide" : "") }); modalEl.appendChild(box); build(box); }
     }
     const mHead = (box, title, sub) => put(box, h("h3", { class: "is-mh" }, title), sub ? h("div", { class: "is-muted" }, sub) : null);
     const closeBtn = () => btn("Schließen", closeUser);
@@ -923,7 +944,10 @@ export function mount(root, ctx) {
         const ids = L.ids.filter(i => mine.includes(i));
         if (!ids.length) continue;
         const full = L.g && E.hasMonopoly(G, p, L.g);
-        body.appendChild(h("div", { class: "mo-mgrp" }, h("div", { class: "mo-mgrp-h" }, h("span", { class: "mo-chip", style: { background: L.color } }), h("b", null, L.name), full ? h("small", null, " · alle Straßen – Bauen möglich") : L.g ? h("small", null, " · " + ids.length + " von " + L.ids.length) : null),
+        const canAll = full && L.ids.some(i => !E.canBuild(G, p, i));
+        const allCost = full ? E.housePrice(L.ids[0]) : 0;
+        body.appendChild(h("div", { class: "mo-mgrp" }, h("div", { class: "mo-mgrp-h" }, h("span", { class: "mo-chip", style: { background: L.color } }), h("b", null, L.name), full ? h("small", null, " · alle Straßen – Bauen möglich") : L.g ? h("small", null, " · " + ids.length + " von " + L.ids.length) : null,
+            canAll ? btn("🏠 +1 überall", () => buildRound(p, L.ids), "btn sm mo-mall", { title: "Auf jeder Straße der Farbe ein Haus mehr (je " + fmt(allCost) + "), soweit Geld und Häuser reichen" }) : null),
           ids.map(i => h("div", { class: "mo-mline" + (G.mortgaged[i] ? " mort" : "") },
             h("span", { class: "mo-mname" }, F[i].name, h("small", null, G.mortgaged[i] ? " · Hypothek" : " · Miete " + fmt(E.rentOf(G, i, 7)) + (F[i].t === "util" ? " (bei 7)" : ""))),
             F[i].t === "street" && G.houses[i] ? h("span", { class: "mo-hs" }, G.houses[i] > G.rules.hotelAfter ? "🏨" : "🏠".repeat(G.houses[i])) : null,
@@ -931,56 +955,121 @@ export function mount(root, ctx) {
       }
       put(box, body, h("div", { class: "is-row is-end" }, closeBtn()));
     }
-    function tradeModal(box) {
-      const me = mgr(), others = E.active(G).filter(q => q !== me);
-      const debt = G.phase === "debt" && G.debts[0] && G.debts[0].p === me && G.debts[0].to != null ? G.debts[0] : null;
-      let to = debt ? debt.to : others.includes(tradeModal.last) ? tradeModal.last : others[0];
+    /** Wie steht eine Straße/ein Bahnhof innerhalb der Farbe? (für das Handelsfenster) */
+    function groupNote(i, p, q) {
+      const f = F[i];
+      const list = f.group ? E.GROUP_FIELDS[f.group] : f.t === "rail" ? E.RAILS : E.UTILS;
+      const own = list.filter(j => G.owner[j] === p).length;
+      const otherHasRest = list.every(j => j === i || G.owner[j] === q);
+      if (otherHasRest && list.length > 1) return { t: "macht die Farbe für " + (/^du$/i.test(G.players[q].name.trim()) ? "dich" : G.players[q].name) + " komplett", key: true };
+      if (f.group) return { t: own === list.length ? "ganze Farbe" : own + " von " + list.length };
+      return { t: own + " von " + list.length + (f.t === "rail" ? " Bahnhöfen" : " Werken") };
+    }
+    /** Handeln – oder (counter) ein Gegenvorschlag auf ein Angebot, das gerade vorliegt */
+    /** Auf jeder Straße einer Farbe ein Haus mehr (gleichmäßig, soweit Geld und Bank reichen) */
+    function buildRound(p, ids) {
+      const order = ids.slice().sort((a, b) => (G.houses[a] || 0) - (G.houses[b] || 0));
+      const level = G.houses[order[0]] || 0;
+      let n = 0;
+      for (const i of order) {
+        if ((G.houses[i] || 0) !== level || E.canBuild(G, p, i)) continue;
+        if (humanAct({ type: "build", field: i })) n++;
+      }
+      if (!n) audio.play("error");
+    }
+    function tradeModal(box, counter = false) {
+      const me = counter ? G.offer.to : mgr(), others = counter ? [G.offer.from] : E.active(G).filter(q => q !== me);
+      const debt = !counter && G.phase === "debt" && G.debts[0] && G.debts[0].p === me && G.debts[0].to != null ? G.debts[0] : null;
+      let to = counter ? G.offer.from : debt ? debt.to : others.includes(tradeModal.last) ? tradeModal.last : others[0];
       const give = { fields: new Set(), money: 0, cards: 0 }, get = { fields: new Set(), money: 0, cards: 0, debt: 0 };
       const verdict = h("div", { class: "mo-verdict" });
       const body = h("div");
       const offer = () => ({ from: me, to, give: { fields: [...give.fields], money: give.money, cards: G.players[me].cards.slice(0, give.cards) }, get: { fields: [...get.fields], money: get.money, cards: G.players[to].cards.slice(0, get.cards), debt: debt && to === debt.to ? get.debt : 0 } });
+      const moneyIn = {};
+      const fitBtn = btn("💡 Passend machen", () => fit(), "btn ghost sm", { title: "Geld so einstellen, dass der Bot gerade noch zustimmt" });
       const updVerdict = () => {
         const o = offer(), err = E.tradeError(G, o);
         verdict.textContent = "";
+        fitBtn.hidden = !G.players[to].bot;
         if (err) { verdict.append(h("span", { class: "is-muted" }, err)); okBtn.disabled = true; return; }
         okBtn.disabled = false;
         if (G.players[to].bot) { const yes = E.botAccepts(G, to, o); verdict.append(h("span", { class: yes ? "mo-yes" : "mo-no" }, yes ? "😊 " + G.players[to].name + " wäre einverstanden." : "🤔 " + G.players[to].name + " würde wohl ablehnen.")); }
         else verdict.append(h("span", { class: "is-muted" }, G.players[to].name + " entscheidet selbst."));
       };
-      const side = (p, st, title) => {
-        const P = G.players[p], props = E.owns(G, p);
+      /** Bot: kleinster Aufpreis, mit dem er zustimmt – oder, wenn er schon zustimmt, das Meiste für dich */
+      function fit() {
+        const A = G.players[me].money, Bm = G.players[to].money;
+        const ok = (gm, wm) => { const o = offer(); o.give.money = gm; o.get.money = wm; return !E.tradeError(G, o) && E.botAccepts(G, to, o); };
+        let gm = give.money, wm = get.money;
+        if (!ok(gm, wm)) {
+          // erst weniger Geld verlangen, dann mehr dazugeben
+          while (wm > 0 && !ok(gm, wm)) wm = Math.max(0, wm - 10);
+          while (!ok(gm, wm) && gm < A) gm = Math.min(A, gm + 10);
+          if (!ok(gm, wm)) {   // Hinweis direkt im Fenster (ein Hinweis auf dem Brett läge am Handy darunter)
+            verdict.textContent = "";
+            verdict.append(h("span", { class: "mo-no" }, "🤔 " + G.players[to].name + " stimmt so nicht zu – auch nicht mit deinem ganzen Geld. Biete etwas anderes an."));
+            audio.play("error");
+            return;
+          }
+        } else {
+          // stimmt schon zu: so wenig wie möglich geben, dann so viel wie möglich bekommen
+          while (gm > 0 && ok(Math.max(0, gm - 10), wm)) gm = Math.max(0, gm - 10);
+          if (!gm) while (wm < Bm && ok(0, Math.min(Bm, wm + 10))) wm = Math.min(Bm, wm + 10);
+        }
+        give.money = gm; get.money = wm;
+        if (moneyIn.give) moneyIn.give.value = String(gm);
+        if (moneyIn.get) moneyIn.get.value = String(wm);
+        updVerdict();
+        audio.play("click");
+      }
+      const side = (p, st, title, which) => {
+        const P = G.players[p], props = E.owns(G, p), q = p === me ? to : me;
+        const money = h("input", { class: "is-input is-num", type: "number", inputmode: "numeric", min: "0", max: String(P.money), step: "10", value: String(st.money || 0), oninput: e => { st.money = Math.max(0, Math.min(P.money, Math.round(+e.target.value || 0))); updVerdict(); } });
+        moneyIn[which] = money;
         return h("div", { class: "mo-tside" }, h("div", { class: "is-sub" }, title),
           props.length ? h("div", { class: "mo-tprops" }, props.map(i => {
             const blocked = F[i].group && E.groupHasBuildings(G, F[i].group);
+            const note = groupNote(i, p, q);
             return h("label", { class: "mo-tprop" + (blocked ? " dis" : ""), title: blocked ? "Auf dieser Farbe stehen Häuser" : F[i].name },
               h("input", { type: "checkbox", disabled: blocked, checked: st.fields.has(i), onchange: e => { e.target.checked ? st.fields.add(i) : st.fields.delete(i); updVerdict(); } }),
-              h("span", { class: "mo-chip", style: { background: fieldColor(i) } }), h("span", null, F[i].name + (G.mortgaged[i] ? " (H)" : "")));
+              h("span", { class: "mo-chip", style: { background: fieldColor(i) } }),
+              h("span", { class: "mo-tname" }, F[i].name + (G.mortgaged[i] ? " (Hypothek)" : ""),
+                h("small", { class: note.key ? "mo-tkey" : "" }, blocked ? " · erst Häuser verkaufen" : " · " + note.t)));
           })) : h("div", { class: "is-muted is-small" }, "kein Besitz"),
-          h("label", { class: "is-inline mo-tmoney" }, "Geld ", h("input", { class: "is-input is-num", type: "number", min: "0", max: String(P.money), step: "10", value: "0", oninput: e => { st.money = Math.max(0, Math.min(P.money, Math.round(+e.target.value || 0))); updVerdict(); } }), h("small", null, " von " + fmt(P.money))),
-          P.cards.length ? h("label", { class: "is-inline" }, h("input", { type: "checkbox", onchange: e => { st.cards = e.target.checked ? 1 : 0; updVerdict(); } }), " 🎟️ Freikarte") : null,
+          h("label", { class: "is-inline mo-tmoney" }, "Geld ", money, h("small", null, " von " + fmt(P.money))),
+          P.cards.length ? h("label", { class: "is-inline" }, h("input", { type: "checkbox", checked: st.cards > 0, onchange: e => { st.cards = e.target.checked ? 1 : 0; updVerdict(); } }), " 🎟️ Freikarte") : null,
           debt && p === debt.to ? h("label", { class: "is-inline mo-tmoney mo-tdebt" }, "💸 Schulden erlassen ",
-            h("input", { class: "is-input is-num", type: "number", min: "0", max: String(debt.amount), step: "10", value: String(st.debt || 0), oninput: e => { st.debt = Math.max(0, Math.min(debt.amount, Math.round(+e.target.value || 0))); updVerdict(); } }),
+            h("input", { class: "is-input is-num", type: "number", inputmode: "numeric", min: "0", max: String(debt.amount), step: "10", value: String(st.debt || 0), oninput: e => { st.debt = Math.max(0, Math.min(debt.amount, Math.round(+e.target.value || 0))); updVerdict(); } }),
             h("small", null, " von " + fmt(debt.amount))) : null);
       };
-      const okBtn = btn("Anbieten", () => {
+      const okBtn = btn(counter ? "Gegenvorschlag senden" : "Anbieten", () => {
         const o = offer();
         tradeModal.last = to;
         userModal = null; modalKey = null; modalEl.hidden = true; modalEl.textContent = "";
-        if (humanAct({ type: "propose", to, give: o.give, get: o.get })) toast("Angebot an " + G.players[to].name + " geschickt …");
+        if (counter) { if (humanAct({ type: "counter", give: o.give, get: o.get })) toast("Gegenvorschlag an " + G.players[to].name + " geschickt …"); }
+        else if (humanAct({ type: "propose", to, give: o.give, get: o.get })) toast("Angebot an " + G.players[to].name + " geschickt …");
       }, "btn");
-      const draw = () => {
+      const draw = (preset) => {
         body.textContent = "";
         give.fields.clear(); get.fields.clear(); give.money = get.money = 0; give.cards = get.cards = 0; get.debt = 0;
-        put(body, h("div", { class: "is-row is-wrap mo-tto" }, h("span", { class: "is-muted" }, "Mit: "), others.map(q => h("button", { class: "is-tbtn" + (q === to ? " on" : ""), type: "button", onclick: () => { to = q; draw(); } },
+        if (preset) {   // Gegenvorschlag: mit dem Angebot des Bots beginnen (andersherum gesehen)
+          for (const i of preset.get.fields) give.fields.add(i);
+          for (const i of preset.give.fields) get.fields.add(i);
+          give.money = preset.get.money; get.money = preset.give.money;
+          give.cards = preset.get.cards.length; get.cards = preset.give.cards.length;
+        }
+        put(body, counter ? null : h("div", { class: "is-row is-wrap mo-tto" }, h("span", { class: "is-muted" }, "Mit: "), others.map(q => h("button", { class: "is-tbtn" + (q === to ? " on" : ""), type: "button", onclick: () => { to = q; draw(); } },
           h("span", { class: "is-dot", style: { background: G.players[q].color } }), " " + G.players[q].name))),
-          h("div", { class: "is-tcols" }, side(me, give, "Du gibst"), side(to, get, G.players[to].name + " gibt")));
+          h("div", { class: "is-tcols" }, side(me, give, counter || /^du$/i.test(G.players[me].name.trim()) ? "Du gibst" : G.players[me].name + " gibt", "give"), side(to, get, G.players[to].name + " gibt", "get")));
         updVerdict();
       };
-      mHead(box, "🤝 Handeln", debt
+      mHead(box, counter ? "🤝 Gegenvorschlag an " + G.players[to].name : "🤝 Handeln", counter
+        ? "Ändere das Angebot so, wie es dir passt. " + G.players[to].name + " antwortet einmal darauf."
+        : debt
         ? "Du schuldest " + G.players[debt.to].name + " " + fmt(debt.amount) + ". Biete Straßen, Freikarten oder Geld an – dafür kann " + G.players[debt.to].name + " dir Schulden erlassen."
         : "Straßen, Geld und Freikarten tauschen. Übernommene Hypotheken kosten sofort " + E.rulesOf(G, me).interest + " % Zinsen.");
-      put(box, body, verdict, h("div", { class: "is-row is-end" }, closeBtn(), okBtn));
-      draw();
+      put(box, body, h("div", { class: "is-row is-wrap mo-tverd" }, verdict, fitBtn), h("div", { class: "is-row is-end" }, btn(counter ? "Zurück" : "Schließen", closeUser), okBtn));
+      draw(counter ? G.offer : null);
     }
     function offerModal(box) {
       const o = G.offer, A = G.players[o.from], Bp = G.players[o.to];
@@ -995,8 +1084,9 @@ export function mount(root, ctx) {
           h("div", { class: "is-arrow" }, "⇄"),
           h("div", null, h("div", { class: "is-sub" }, du ? "Du gibst" : Bp.name + " gibt"), list(o.get))),
         G.players[o.from].bot ? null : h("div", { class: "is-muted is-small" }, "Alles ist offen sichtbar – " + Bp.name + " entscheidet am selben Gerät."),
-        h("div", { class: "is-row is-end" },
+        h("div", { class: "is-row is-end is-wrap" },
           btn("Ablehnen", () => { modalKey = null; humanAct({ type: "respond", accept: false }); }),
+          o.counter || o.get.debt ? null : btn("Gegenvorschlag …", () => openUser("counter"), "btn ghost"),
           btn("Annehmen", () => { modalKey = null; humanAct({ type: "respond", accept: true }); }, "btn")));
     }
     function settingsModal(box) {

@@ -53,7 +53,7 @@ export const GAMES = [
     title: "Inselsiedler",
     emoji: "🏝️",
     desc: "Siedeln, handeln, bauen nach den Regeln des Brettspiel-Klassikers – gegen Bots, mit eigenen Regeln und Insel-Editor.",
-    load: () => import("./insel.js?v=7"),
+    load: () => import("./insel.js?v=8"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
@@ -73,7 +73,7 @@ export const GAMES = [
     emoji: "🏰",
     desc: "Plättchen legen, Städte, Straßen und Klöster bauen – nach den Regeln des Lege-Klassikers, mit allen Big-Box-Erweiterungen.",
     more: "Grundspiel plus Fluss, Abt, Wirtshäuser & Kathedralen, Händler & Baumeister, Fluggeräte, Depeschen, Fähren, Goldminen, Magier & Hexe, Räuber und Kornkreise – alles einzeln schaltbar, mit eigenen Regeln und eigenem Stapel.",
-    load: () => import("./burg.js?v=6"),
+    load: () => import("./burg.js?v=7"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
@@ -91,7 +91,7 @@ export const GAMES = [
     emoji: "🚂",
     desc: "Wagenkarten sammeln, Strecken bauen und geheime Ziele verbinden – auf den Karten Europa, USA, Schweiz, Indien, Deutschland und NRW.",
     more: "Sechs Spielpläne: Europa (Tunnel, Fähren, Bahnhöfe), USA (das Original), Schweiz (Loks nur für Tunnel, Länder-Ziele), Indien (Fähren, Große Rundreise) sowie zwei eigene Pläne: Deutschland (Fahrgäste, kurze und lange Ziele) und NRW (Tunnel im Sauerland, Regionen-Ziele). Bots in zwei Stärken, mehrere Menschen an einem Gerät (mit verdeckten Karten) und ein Regel-Editor mit Vorlagen.",
-    load: () => import("./zug.js?v=6"),
+    load: () => import("./zug.js?v=7"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
@@ -109,7 +109,7 @@ export const GAMES = [
     emoji: "🎩",
     desc: "Straßen kaufen, Häuser und Hotels bauen, Miete kassieren – von der Badstraße bis zur Schlossallee.",
     more: "Das klassische deutsche Brett mit den offiziellen Regeln: Versteigerungen, Handel, Hypotheken, gleichmäßiges Bauen mit begrenzten Häusern, Gefängnis und Bankrott. Ereignis- und Gemeinschaftskarten mit eigenen Texten. Bots, die bieten und handeln, mehrere Menschen an einem Gerät und ein Regel-Editor mit Hausregel-Vorlagen (Frei-Parken-Topf, Kurzspiel, Zeitlimit).",
-    load: () => import("./mono.js?v=6"),
+    load: () => import("./mono.js?v=7"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
@@ -127,7 +127,7 @@ export const GAMES = [
     emoji: "📈",
     desc: "Monopoly mit echter Wirtschaft: Aktienkurse, Konjunktur, Energie und Heizkosten, Kredite – und Steuern, bei denen man tricksen kann.",
     more: "Eigenes Brett mit acht Branchen von Handwerk bis Tech, deren Kurse die Mieten bestimmen. Konjunktur und Leitzins schwanken, Jahreszeiten treiben die Heizkosten, Kohle-, Gas-, Solar- und Windkraftwerke liefern Strom. Aktien mit Dividende, Bankkredite, Umsatz als passives Einkommen und eine Quartalsabrechnung über dem Start. Bei der Steuer: ehrlich, Steuerberater oder Tricksen mit Prüfungsrisiko. Bots, die handeln und spekulieren, Regel-Editor mit Vorlagen.",
-    load: () => import("./wirt.js?v=4"),
+    load: () => import("./wirt.js?v=5"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const s = r.saved ? "Spiel läuft · " : "";
@@ -153,8 +153,8 @@ export const GAMES = [
     title: "Dart",
     emoji: "🎯",
     desc: "301, 501 und 701 mit Double-Out und Checkout-Hilfe, dazu Cricket. 1–8 Spieler, Legs, Ø und Statistik.",
-    more: "Eingabe pro Dart (Single, Double, Triple), Überwerfen wird erkannt, Double-In und Master-Out sind wählbar. Die Checkout-Hilfe zeigt die gängigen Profi-Wege ab 170 und passt sich den übrigen Darts an. Rückgängig geht auch über Spielerwechsel hinweg.",
-    load: () => import("./bar-dart.js?v=1"),
+    more: "Eingabe pro Dart (Single, Double, Triple) oder als ganze Aufnahme (z. B. 60), Überwerfen wird erkannt, Double-In und Master-Out sind wählbar. Die Checkout-Hilfe zeigt die gängigen Profi-Wege ab 170 und passt sich den übrigen Darts an. Rückgängig geht auch über Spielerwechsel hinweg.",
+    load: () => import("./bar-dart.js?v=2"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const run = r.game ? "Spiel läuft · " : "";
@@ -171,8 +171,8 @@ export const GAMES = [
     cat: "bar",
     title: "Kicker & Co.",
     emoji: "⚽",
-    desc: "Großer Spielstand für Kicker, Tischtennis oder frei: Hälfte antippen = Punkt, mit Sätzen und Aufschlag.",
-    load: () => import("./bar-counter.js?v=1"),
+    desc: "Großer Spielstand für Kicker, Tischtennis, frei oder mit eigenen Regeln: Hälfte antippen = Punkt, mit Sätzen und Aufschlag.",
+    load: () => import("./bar-counter.js?v=2"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const run = Array.isArray(r.pts) && r.pts.length ? "Spiel läuft · " : "";
@@ -189,8 +189,8 @@ export const GAMES = [
     title: "Punkteblock",
     emoji: "📋",
     desc: "Für jedes Karten- und Würfelspiel: Spieler, Runden, Summe und wer vorn liegt – mit Ziel, z. B. 500.",
-    more: "Uno, Skat, Wizard, Rommé, Phase 10 … Runde eintragen und mit ✓ bestätigen, Einträge antippen und ändern, Minuspunkte über ±. Ziel wahlweise „wer zuerst 500 hat, gewinnt“ oder „… verliert“.",
-    load: () => import("./bar-block.js?v=1"),
+    more: "Uno, Skat, Wizard, Rommé, Phase 10 … – ein Tipp auf das Spiel stellt die passende Wertung ein. Runde eintragen und mit ✓ bestätigen, Einträge antippen und ändern, Minuspunkte über ±. Ziel wahlweise „wer zuerst 500 hat, gewinnt“ oder „… verliert“.",
+    load: () => import("./bar-block.js?v=2"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const g = r.game;
@@ -207,8 +207,8 @@ export const GAMES = [
     cat: "bar",
     title: "Würfelblock (Kniffel)",
     emoji: "🎲",
-    desc: "Der Würfelblock für echte Würfel: Summen und Bonus rechnet er selbst, Eintragen per Antippen. Für 1–8 Spieler.",
-    load: () => import("./bar-kniffel.js?v=1"),
+    desc: "Der Würfelblock – mit echten Würfeln oder in der App gewürfelt: Summen und Bonus rechnet er selbst, Eintragen per Antippen. Für 1–8 Spieler.",
+    load: () => import("./bar-kniffel.js?v=2"),
     summary: r => {
       if (!r) return "Noch nicht gespielt";
       const run = r.game ? "Spiel läuft · " : "";

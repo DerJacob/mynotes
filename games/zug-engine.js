@@ -2,6 +2,8 @@
 // Zug um Zug Europa – Regeln, Wertung und Bots (ohne Oberfläche). Spielstand ist reines JSON.
 // =====================================================================
 import { rulesFor, setBotRules, reviveBot, changeRules as changeRulesBase } from "./rules-split.js?v=1";
+import { duText } from "./du-text.js?v=1";
+export { duText };
 import * as ST from "./zug-stats.js?v=1";
 import { getMap, nodesOf, placeName, CARD_COLORS, COLOR_NAME, PAX_COLORS, PAX_NAME } from "./zug-maps.js?v=3";
 export { MAPS, MAP_LIST, getMap, ticketName, placeName, nodesOf, PAX_COLORS, PAX_NAME, PAX_HEX } from "./zug-maps.js?v=3";
@@ -97,9 +99,6 @@ export const ticketById = (G, id) => md(G).ticketById[id];
 /** Regeln einer Karte: Grundregeln + Original-Regeln der Karte + Vorlage/eigene Änderungen */
 export const mapRules = (mapId, extra) => normalizeRules({ ...getMap(mapId).rules, ...(extra || {}) });
 const pname = (G, p) => G.players[p].name;
-const DU_VERB = { baut: "baust", "behält": "behältst", nimmt: "nimmst", hat: "hast", will: "willst", verzichtet: "verzichtest", kann: "kannst", zieht: "ziehst", beginnt: "beginnst", gewinnt: "gewinnst", ist: "bist" };
-/** Wer im Spiel „Du“ heißt, wird auch so angesprochen */
-export const duText = t => t.replace(/(^|[.!:] )Du ([A-Za-zäöüß]+)/g, (m, a, v) => a + "Du " + (DU_VERB[v] || v));
 function log(G, p, text) { text = duText(text); G.log.push({ p, text, t: G.turn }); if (G.log.length > 250) G.log.splice(0, G.log.length - 250); }
 function fx(G, e) { (G.fx || (G.fx = [])).push(e); }
 

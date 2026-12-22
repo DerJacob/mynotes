@@ -6,7 +6,7 @@
 // Spielstände liegen verschlüsselt im Drive (Datei „mynotes-games.enc“, nur die Web-App schreibt sie),
 // nicht im Browser. Im Demo-Modus bleiben sie nur im Arbeitsspeicher.
 // =====================================================================
-import { GAMES, CATEGORIES } from "./registry.js?v=36";
+import { GAMES, CATEGORIES } from "./registry.js?v=37";
 
 const FORMAT = "mynotes-games";
 let api = null;      // Schnittstelle zur App (kommt bei jedem render() neu)
@@ -114,16 +114,19 @@ function ensureCss() {
   cssDone = true;
   const link = document.createElement("link");
   link.rel = "stylesheet";
-  link.href = new URL("./games.css?v=32", import.meta.url).href;
+  link.href = new URL("./games.css?v=33", import.meta.url).href;
   document.head.appendChild(link);
 }
+
+/** Angebotene Spiele: die Handy-App kann einzelne ausblenden (api.hide), ihre Spielstände bleiben */
+const shown = () => { const hide = (api && api.hide) || []; return GAMES.filter(g => !hide.includes(g.id)); };
 
 /** Wird von app.js bei jedem renderMain() für die Ansicht „Spiele“ aufgerufen. */
 export function render(main, apiIn) {
   api = apiIn;
   ensureCss();
   const id = api.route().id;
-  const game = id ? GAMES.find(g => g.id === id && !g.soon) : null;
+  const game = id ? shown().find(g => g.id === id && !g.soon) : null;
   if (game) return renderGame(main, game);
   stop();
   renderCatalog(main);
@@ -145,10 +148,11 @@ function renderCatalog(main) {
     h("div", { class: "game-info" }, h("div", { class: "game-name" }, g.title), h("div", { class: "game-desc" }, g.desc), sum));
   };
   // Abschnitte je Kategorie (Spiele ohne bekannte Kategorie landen unter „Weitere“)
-  const cats = CATEGORIES.filter(c => GAMES.some(g => g.cat === c.id));
-  const rest = GAMES.filter(g => !CATEGORIES.some(c => c.id === g.cat));
+  const list0 = shown();
+  const cats = CATEGORIES.filter(c => list0.some(g => g.cat === c.id));
+  const rest = list0.filter(g => !CATEGORIES.some(c => c.id === g.cat));
   if (rest.length) cats.push({ id: "mehr", title: "Weitere", emoji: "✨", desc: "" });
-  const gamesOf = c => c.id === "mehr" ? rest : GAMES.filter(g => g.cat === c.id);
+  const gamesOf = c => c.id === "mehr" ? rest : list0.filter(g => g.cat === c.id);
   if (catFilter !== "all" && !cats.some(c => c.id === catFilter)) catFilter = "all";
   const secs = new Map();
   const list = h("div", { class: "game-sections" });
@@ -167,7 +171,7 @@ function renderCatalog(main) {
     chips.textContent = "";
     const chip = (id, label, n) => h("button", { class: "game-cat" + (catFilter === id ? " on" : ""), type: "button", role: "tab", "aria-selected": String(catFilter === id),
       onclick: () => { catFilter = id; drawChips(); for (const [k, el] of secs) el.hidden = catFilter !== "all" && catFilter !== k; } }, label, h("span", { class: "game-cat-n" }, String(n)));
-    chips.appendChild(chip("all", "Alle", GAMES.filter(g => !g.soon).length));
+    chips.appendChild(chip("all", "Alle", list0.filter(g => !g.soon).length));
     for (const c of cats) chips.appendChild(chip(c.id, c.emoji + " " + c.title, gamesOf(c).filter(g => !g.soon).length));
   };
   drawChips();
@@ -183,7 +187,7 @@ function renderCatalog(main) {
   replace(main, bar, scroller);
   ensureLoaded().then(data => {
     if (!main.contains(list)) return;
-    for (const g of GAMES) if (!g.soon && g.summary) sums.get(g.id).textContent = g.summary(data.games[g.id]);
+    for (const g of list0) if (!g.soon && g.summary) sums.get(g.id).textContent = g.summary(data.games[g.id]);
   });
 }
 

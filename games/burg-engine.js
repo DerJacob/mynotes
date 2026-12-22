@@ -11,6 +11,8 @@
 //   place → gold → magic → magic2 → robber → fig (meeple) → fly → ferry → fmove → score → msg → crop → croppick
 // =====================================================================
 import { rulesFor, setBotRules, reviveBot, changeRules as changeRulesBase } from "./rules-split.js?v=1";
+import { duText } from "./du-text.js?v=1";
+export { duText };
 import * as ST from "./burg-stats.js?v=1";
 
 const ALL8 = [0, 1, 2, 3, 4, 5, 6, 7];
@@ -524,9 +526,6 @@ export function revive(G) {
   return G;
 }
 
-const DU_VERB = { legt: "legst", nimmt: "nimmst", "erhält": "erhältst", "würfelt": "würfelst", wertet: "wertest", "wählt": "wählst", fliegt: "fliegst", holt: "holst", bekommt: "bekommst", darf: "darfst", macht: "machst", gewinnt: "gewinnst", beginnt: "beginnst", gewinnen: "gewinnen" };
-/** Wer im Spiel „Du“ heißt, wird auch so angesprochen */
-export const duText = t => t.replace(/(^|[.!:] )Du ([A-Za-zäöüß]+)/g, (m, a, v) => a + "Du " + (DU_VERB[v] || v)).replace(/\bDus /g, "Dein ").replace(/ (von|zu) Du\b/g, " $1 dir");
 function log(G, p, text) { text = duText(text); G.log.push({ p, text, t: G.turn }); if (G.log.length > 250) G.log.splice(0, G.log.length - 250); }
 function fx(G, e) { (G.fx || (G.fx = [])).push(e); }
 const pname = (G, p) => G.players[p].name;

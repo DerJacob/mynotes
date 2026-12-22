@@ -5,10 +5,10 @@
 // Spielstand (verschlüsselt im Drive über ctx.save):
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke inkl. Stapel), last (Einstellungen) }
 // =====================================================================
-import * as E from "./burg-engine.js?v=4";
+import * as E from "./burg-engine.js?v=5";
 import * as U from "./stats-ui.js?v=1";
 import { snapshot, pushHistory } from "./stats.js?v=1";
-import { drawBoard, tileImage, pumpTiles, toScreen, toWorld, fitCam, meeple as drawMeeple, magicFigure } from "./burg-draw.js?v=6";
+import { drawBoard, tileImage, pumpTiles, toScreen, toWorld, fitCam, meeple as drawMeeple, magicFigure } from "./burg-draw.js?v=7";
 import { createAudio } from "./insel-audio.js?v=3";
 import { ruleKit, splitNote, botTag, tidyBot } from "./rules-edit.js?v=1";
 
@@ -43,6 +43,9 @@ function normRec(r) {
 }
 
 export function mount(root, ctx) {
+  // Am Handy „tippen“ statt „klicken“
+  const TOUCH = !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
+  const klick = (t, k) => TOUCH ? t : k;
   const { h } = ctx;
   const rec = normRec(ctx.record);
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -854,6 +857,7 @@ export function mount(root, ctx) {
     // ---------- Hinweise ----------
     function toast(text) {
       if (!text) return;
+      text = E.duText(text);   // wer „Du“ heißt, wird auch so angesprochen
       toastEl.textContent = text; toastEl.hidden = false;
       clearTimeout(toastTimer); toastTimer = setTimeout(() => { toastEl.hidden = true; }, 2600);
     }
@@ -943,7 +947,9 @@ export function mount(root, ctx) {
       dirty = true;
       const R = G.rules, A = actorP();
       banner.textContent = "";
-      put(banner, h("span", { class: "is-dot", style: { background: A.color } }), h("b", null, A.name), h("span", null, "· noch " + G.deck.length + " Plättchen – " + phaseText()));
+      // am Handy kürzer, damit die Zeile nicht drei Reihen hoch wird und das Brett verdeckt
+      const small = window.innerWidth <= 560;
+      put(banner, h("span", { class: "is-dot", style: { background: A.color } }), h("b", null, A.name), h("span", null, "· " + (small ? phaseText() + " · " + G.deck.length + " übrig" : "noch " + G.deck.length + " Plättchen – " + phaseText())));
       // Spieler
       playersEl.textContent = "";
       let proj = null;
@@ -1006,12 +1012,12 @@ export function mount(root, ctx) {
           put(tileEl, hHead("Figur einsetzen?", A.meeples + " frei"),
             types.length > 1 ? h("div", { class: "bw-figs" }, types.map(t => h("button", { type: "button", class: "bw-fig" + (t === figType ? " on" : ""), onclick: () => { figType = t; pick = null; render(); } }, figIcon(t === "fly" ? "n" : t, A.color, 20), h("span", null, names[t])))) : null,
             hint(!types.length ? "Hier ist kein Platz frei." :
-              figType === "fly" ? "Klicke auf das Fluggerät: Der Gefolgsmann fliegt 1–" + E.rulesOf(G, G.cur).flyMax + " Plättchen weit in Pfeilrichtung." :
+              figType === "fly" ? klick("Tippe", "Klicke") + " auf das Fluggerät: Der Gefolgsmann fliegt 1–" + E.rulesOf(G, G.cur).flyMax + " Plättchen weit in Pfeilrichtung." :
               figType === "builder" ? "Baumeister zu deinem Gefolgsmann: Verlängerst du später dieses Gebiet, machst du einen Doppelzug." :
               figType === "pig" ? "Schwein zu deinem Bauern: 4 statt 3 Punkte je fertiger Stadt." :
               figType === "abbot" ? "Der Abt darf auf Kloster oder Garten." :
               figType === "big" ? "Der große Gefolgsmann zählt für die Mehrheit doppelt." :
-              "Klicke auf einen weißen Punkt – Ritter (Stadt), Wegelagerer (Straße), Mönch (Kloster) oder Bauer (Wiese)."),
+              klick("Tippe", "Klicke") + " auf einen weißen Punkt – Ritter (Stadt), Wegelagerer (Straße), Mönch (Kloster) oder Bauer (Wiese)."),
             E.canRecall(G) ? hint("Oder: Abt zurückholen und sofort werten.") : null);
           return;
         }
@@ -1030,14 +1036,14 @@ export function mount(root, ctx) {
           return;
         }
         case "fly": put(tileEl, hHead("🪂 Landung", "Würfel: " + T.fly.d), hint("Wähle, wo dein Gefolgsmann landet (auch zu anderen dazu).")); return;
-        case "ferry": put(tileEl, hHead("⛴️ Fähre einsetzen"), hint("Klicke zwei Stege des Sees an – die Fähre verbindet sie zu einer Straße.")); return;
-        case "fmove": put(tileEl, hHead("⛴️ Fähre versetzen?"), hint(ferrySel && ferrySel.i != null ? "Wähle zwei Stege für die neue Lage." : "Deine Straße führt zu einer Fähre. Klicke auf ⛴, um sie zu versetzen – oder lass sie liegen.")); return;
+        case "ferry": put(tileEl, hHead("⛴️ Fähre einsetzen"), hint(klick("Tippe", "Klicke") + " zwei Stege des Sees an – die Fähre verbindet sie zu einer Straße.")); return;
+        case "fmove": put(tileEl, hHead("⛴️ Fähre versetzen?"), hint(ferrySel && ferrySel.i != null ? "Wähle zwei Stege für die neue Lage." : "Deine Straße führt zu einer Fähre. " + klick("Tippe", "Klicke") + " auf ⛴, um sie zu versetzen – oder lass sie liegen.")); return;
         case "message": {
           const c = T.card, M = E.MESSAGES[c];
           put(tileEl, hHead("📜 Depesche"), h("div", { class: "bw-msg" }, h("b", null, c + ". " + M.name), h("div", null, M.text), h("small", null, "Wert jetzt: " + (c === 4 ? "ein weiterer Zug" : E.messageValue(G, c) + (c === 8 ? " (mit Gefolgsmann zurück)" : " Punkte")))));
           return;
         }
-        case "msgpick": put(tileEl, hHead("📜 Gefolgsmann wählen"), hint("Klicke auf einen deiner Gefolgsleute: Mit Mehrheit wird das Gebiet gewertet, danach kommt er zurück.")); return;
+        case "msgpick": put(tileEl, hHead("📜 Gefolgsmann wählen"), hint(klick("Tippe", "Klicke") + " auf einen deiner Gefolgsleute: Mit Mehrheit wird das Gebiet gewertet, danach kommt er zurück.")); return;
         case "crop": {
           const k = E.TILES[T.t].crop;
           put(tileEl, hHead("🌀 Kornkreis", E.CROP_NAME[k]), hint("Du entscheidest für alle: A = jeder darf einen " + E.ROLE_NAME[k] + " zu einem eigenen dazusetzen. B = jeder muss einen " + E.ROLE_NAME[k] + " zurücknehmen."));
@@ -1063,8 +1069,8 @@ export function mount(root, ctx) {
       if (G.phase === "over") return "Spielende";
       if (A.bot) return phaseShort() + " …";
       switch (G.phase) {
-        case "place": return tent ? "drehen (R) und mit Enter legen" : "wähle ein Feld für dein Plättchen";
-        case "meeple": return "Figur setzen oder ohne weiter (Enter)";
+        case "place": return tent ? (TOUCH ? "drehen und „Hier legen“ tippen" : "drehen (R) und mit Enter legen") : window.innerWidth <= 560 ? "Feld wählen" : "wähle ein Feld für dein Plättchen";
+        case "meeple": return "Figur setzen oder ohne weiter" + (TOUCH ? "" : " (Enter)");
         case "gold": return "Goldbarren auf ein Nachbarplättchen";
         case "magic": return "Magier oder Hexe versetzen";
         case "robber": return "Räuber setzen?";
@@ -1081,14 +1087,14 @@ export function mount(root, ctx) {
     function renderActions() {
       actionsEl.textContent = "";
       if (G.phase === "over") { actionsEl.appendChild(btn("Ergebnis ansehen", () => { modalKey = null; syncModal(true); }, "btn")); return; }
-      if (!humanTurn()) { actionsEl.appendChild(h("div", { class: "is-wait" }, h("span", { class: "spinner" }), " Warte auf " + actorP().name + " …")); return; }
+      if (!humanTurn()) { actionsEl.appendChild(h("div", { class: "is-wait" }, h("span", { class: "spinner" }), E.duText(" Warte auf " + actorP().name + " …"))); return; }
       const undoBtn = undo.length ? btn("↶ Zurück", doUndo, "btn ghost", { title: "Letzten Schritt zurücknehmen (Strg+Z)" }) : null;
       const row = (...b) => h("div", { class: "is-row is-wrap" }, ...b, undoBtn);
       const T = tp();
       switch (G.phase) {
         case "place":
           put(actionsEl, h("div", { class: "is-row is-wrap" }, btn("✓ Hier legen", confirmPlace, "btn", { disabled: !tent }), tent ? btn("✕ Abbrechen", () => { tent = null; render(); }, "btn ghost") : null),
-            hint("Tipp: nochmal auf das Plättchen klicken dreht es weiter."));
+            hint("Tipp: nochmal auf das Plättchen " + klick("tippen", "klicken") + " dreht es weiter."));
           break;
         case "meeple": {
           const any = E.figureSpots(G).length > 0;

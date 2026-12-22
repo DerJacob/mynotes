@@ -14,7 +14,16 @@ import * as U from "./bar-ui.js?v=1";
 import { pushHistory } from "./stats.js?v=1";
 
 const MAX_PLAYERS = 8, MAX_HISTORY = 12, MAX_DIGITS = 6;
-const TITLES = ["Uno", "Skat", "Wizard", "Rommé", "Phase 10", "Doppelkopf", "Canasta"];
+/** Spiele zum Antippen – mit passender Wertung (wer gewinnt, Ziel), die man danach noch ändern kann */
+const PRESETS = [
+  { title: "Uno", low: false, target: 500 },
+  { title: "Skat", low: false, target: 0 },
+  { title: "Wizard", low: false, target: 0 },
+  { title: "Rommé", low: true, target: 0 },
+  { title: "Phase 10", low: true, target: 0 },
+  { title: "Doppelkopf", low: false, target: 0 },
+  { title: "Canasta", low: false, target: 5000 }
+];
 
 /** Summen je Spieler */
 export const sums = (game) => game.players.map((_, i) => game.rounds.reduce((s, r) => s + (+r[i] || 0), 0));
@@ -110,7 +119,13 @@ export function mount(root, ctx) {
     box.appendChild(U.label(h, "Spiel (optional)"));
     const title = h("input", { class: "bar-input bar-title", type: "text", value: setup.title, maxlength: "40", placeholder: "z. B. Uno, Skat, Wizard", autocomplete: "off", oninput: e => { setup.title = e.target.value; } });
     box.appendChild(title);
-    box.appendChild(h("div", { class: "bar-chips" }, TITLES.map(t => h("button", { type: "button", class: "bar-chip" + (setup.title === t ? " on" : ""), onclick: () => { setup.title = t; draw(); } }, t))));
+    box.appendChild(h("div", { class: "bar-chips" }, PRESETS.map(P => h("button", { type: "button", class: "bar-chip" + (setup.title === P.title ? " on" : ""), onclick: () => {
+      setup.title = P.title; setup.low = P.low; setup.hasTarget = P.target > 0;
+      if (P.target) setup.target = P.target;
+      draw();
+    } }, P.title))));
+    const pre = PRESETS.find(P => P.title === setup.title);
+    if (pre) box.appendChild(h("p", { class: "bar-hint-s" }, pre.title + ": " + (pre.low ? "Wenigste Punkte gewinnen" : "Meiste Punkte gewinnen") + (pre.target ? ", wer zuerst " + U.fmt(pre.target) + " hat, " + (pre.low ? "verliert" : "gewinnt") : "") + " – unten änderbar."));
     box.appendChild(U.label(h, "Gewinnt, wer …"));
     box.appendChild(U.segmented(h, [{ id: false, label: "die meisten Punkte hat" }, { id: true, label: "die wenigsten hat" }], setup.low, v => { setup.low = v; draw(); }, { label: "Gewinnt, wer" }));
     box.appendChild(U.label(h, "Ziel"));

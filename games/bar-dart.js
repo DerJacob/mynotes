@@ -5,12 +5,13 @@
 // Spielstand (über ctx.save):
 //   { v: 1,
 //     cfg:     letzte Einstellungen (werden beim nächsten Mal vorgeschlagen),
-//     game:    laufendes Spiel { cfg, throws: [Kurzform je Dart], t0, ack } oder null,
+//     game:    laufendes Spiel { cfg, throws: [Kurzform je Dart oder ganze Aufnahme, s. bar-dart-math.js], t0, ack } oder null,
+//     input:   "dart" (jeden Dart eintippen) oder "visit" (bei X01 die Summe der Aufnahme),
 //     stats:   { [name klein]: { name, games, wins, legs, darts, points, bestAvg, bestCheckout, n180, high, cGames, bestMpr, t } },
 //     played:  beendete Spiele,
 //     history: [{ t, mode, out, in, bestOf, names, winner, legs, avg }] (neueste zuerst, höchstens 12) }
 // =====================================================================
-import * as M from "./bar-dart-math.js?v=1";
+import * as M from "./bar-dart-math.js?v=2";
 import * as U from "./bar-ui.js?v=1";
 import { pushHistory } from "./stats.js?v=1";
 
@@ -34,7 +35,7 @@ function normRecord(r) {
   if (r.game && typeof r.game === "object" && Array.isArray(r.game.throws)) {
     game = {
       cfg: M.config(r.game.cfg),
-      throws: r.game.throws.filter(x => Number.isInteger(x) && M.valid(M.unpack(x))).slice(0, 5000),
+      throws: r.game.throws.filter(x => M.validEntry(x)).slice(0, 5000),
       t0: +r.game.t0 || Date.now(),
       ack: +r.game.ack || 0
     };
@@ -43,6 +44,7 @@ function normRecord(r) {
     v: 1,
     cfg: M.config(r.cfg || { players: ["Spieler 1", "Spieler 2"] }),
     game,
+    input: r.input === "visit" ? "visit" : "dart",
     stats: r.stats && typeof r.stats === "object" ? r.stats : {},
     played: +r.played || 0,
     history: Array.isArray(r.history) ? r.history.filter(e => e && e.t).slice(0, MAX_HISTORY) : []
@@ -68,6 +70,7 @@ export function mount(root, ctx) {
   let setup = { ...rec.cfg, players: rec.cfg.players.slice() };
   let winDlg = null;         // offenes Leg-/Sieg-Fenster
   let typed = "", typedTimer = 0;   // Tastatur am PC: Ziffern sammeln („2“ „0“ → 20)
+  let vtyped = "";                  // Aufnahme-Eingabe: getippte Summe
 
   const save = () => ctx.save(rec);
   const state = () => M.play(rec.game.cfg, rec.game.throws);
@@ -254,7 +257,68 @@ export function mount(root, ctx) {
       h("div", { class: "bar-head-t" }, headT),
       U.iconBtn(h, "undo", "Letzten Dart zurücknehmen", undo, g.throws.length ? "" : "off"));
     const top = x01 ? x01Players(st) : cricketBoard(st);
-    return h("div", { class: "bar-play" + (x01 ? "" : " is-cricket") }, head, top, turnBox(st), keypad(x01));
+    const visit = x01 && rec.input === "visit";
+    const inMode = x01 && st.winner == null ? h("div", { class: "bar-inmode" + (st.turn.length ? " off" : "") },
+      U.segmented(h, [{ id: "dart", label: "Je Dart" }, { id: "visit", label: "Ganze Aufnahme" }], rec.input, setInput, { label: "Eingabe", small: true })) : null;
+    return h("div", { class: "bar-play" + (x01 ? "" : " is-cricket") }, head, top, turnBox(st), inMode, visit ? visitKeys(st) : keypad(x01));
+  }
+
+  /** Eingabe umstellen: jeder Dart einzeln oder die Summe der Aufnahme (nur zwischen zwei Aufnahmen) */
+  function setInput(v) {
+    if (state().turn.length) { flash("Erst diese Aufnahme fertig eintragen"); return; }
+    rec.input = v === "visit" ? "visit" : "dart";
+    vtyped = ""; mod = 1;
+    save(); draw();
+  }
+
+  /** Ziffernblock für die Summe einer Aufnahme (X01) – mit häufigen Summen und Checkout zum Antippen */
+  function visitKeys(st) {
+    const cur = st.players[st.cur], out = st.cfg.out;
+    const co = cur.inn && cur.rest <= 180 && [1, 2, 3].some(k => M.checkout(cur.rest, k, out)) ? cur.rest : null;
+    const quick = [26, 45, 60, 100, 140, 180].filter(v => v !== co).slice(co ? -5 : 0);
+    const key = (label, run, cls = "", aria) => h("button", { type: "button", class: "bar-key " + cls, "aria-label": aria || String(label), onclick: run }, label);
+    return h("div", { class: "bar-keys visit" },
+      h("div", { class: "bar-vquick" },
+        co ? key("✓ " + co, () => { vtyped = String(co); commitVisit(); }, "co", "Checkout " + co) : null,
+        quick.map(v => key(String(v), () => { vtyped = String(v); commitVisit(); }, "q"))),
+      h("div", { class: "bar-vnums" },
+        [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => key(String(n), () => typeVisit(String(n)))),
+        key(U.icon("back"), () => { if (vtyped) { vtyped = vtyped.slice(0, -1); draw(); } else undo(); }, "del", vtyped ? "Ziffer löschen" : "Letzte Eingabe zurücknehmen"),
+        key("0", () => typeVisit("0")),
+        key("OK", commitVisit, "ok", "Eintragen")));
+  }
+  function typeVisit(d) {
+    const next = (vtyped === "0" ? "" : vtyped) + d;
+    if (+next > 180) { flash("Mehr als 180 geht nicht", "bad"); return; }
+    vtyped = next;
+    U.buzz(5);
+    draw();
+  }
+  function commitVisit() {
+    if (!rec.game || screen !== "play") return;
+    const st = state();
+    if (st.winner != null) return;
+    if (!vtyped) { flash("Erst die Punkte eintippen – 0 für keinen Treffer"); return; }
+    const t = +vtyped, cur = st.players[st.cur], out = st.cfg.out;
+    if (!M.visitOk(t)) { flash(t + " geht mit drei Darts nicht", "bad"); vtyped = ""; draw(); return; }
+    const push = k => {
+      rec.game.throws.push(M.packVisit(t, k));
+      vtyped = "";
+      U.buzz();
+      save();
+      const s2 = state();
+      if (s2.last && s2.last.type === "bust" && s2.last.at === rec.game.throws.length) flash("Überworfen – " + cur.name + " bleibt bei " + s2.last.rest, "bad");
+      draw();
+    };
+    if (cur.inn && t === cur.rest) {
+      // Checkout: mit wie vielen Darts? (zählt für den Schnitt)
+      const ks = [1, 2, 3].filter(k => M.checkout(t, k, out));
+      if (!ks.length) { flash(t + " kann man " + (out === "double" ? "mit Double-Out " : out === "master" ? "mit Master-Out " : "") + "nicht auschecken", "bad"); vtyped = ""; draw(); return; }
+      if (ks[0] === 3) { push(3); return; }
+      U.dialog(h, layer, { emoji: "🎯", title: "Ausgemacht mit " + t + "!", text: "Mit dem wievielten Dart?", buttons: ks.map(k => ({ label: k + ". Dart", kind: k === 3 ? undefined : "ghost", run: () => push(k) })) });
+      return;
+    }
+    push(3);
   }
 
   function x01Players(st) {
@@ -340,6 +404,7 @@ export function mount(root, ctx) {
       const L = st.last;
       if (!L || st.turn.length || (L.type !== "turn" && L.type !== "bust")) return "";
       const who = st.players[L.player].name;
+      if (L.visit) return who + ": " + L.total + (L.type === "bust" ? " – überworfen" : "");
       if (L.type === "bust") return who + ": " + L.darts.map(M.label).join(" · ") + " – überworfen";
       if (x01) return who + ": " + L.darts.map(M.label).join(" · ") + " = " + L.total;
       return who + ": " + L.darts.map(M.label).join(" · ") + (L.marks ? " · " + U.plural(L.marks, "Treffer", "Treffer") : "");
@@ -356,8 +421,10 @@ export function mount(root, ctx) {
       const open = M.CRICKET.filter(f => cur.marks[f] < 3).map(f => f === 25 ? "Bull" : f);
       hint = lastTxt() || (open.length ? cur.name + " · offen: " + open.join(" · ") : cur.name + " hat alles zu – jetzt punkten");
     }
+    const visit = x01 && rec.input === "visit" && st.winner == null;
     return h("div", { class: "bar-turn" },
-      h("div", { class: "bar-slots" }, slots, h("span", { class: "bar-sum" }, sum)),
+      visit ? h("div", { class: "bar-slots" }, h("span", { class: "bar-vin" + (vtyped ? "" : " empty") }, vtyped || "Punkte dieser Aufnahme"))
+        : h("div", { class: "bar-slots" }, slots, h("span", { class: "bar-sum" }, sum)),
       h("div", { class: "bar-hint " + tone, "aria-live": "polite" }, hint));
   }
 
@@ -398,6 +465,7 @@ export function mount(root, ctx) {
   }
 
   function undo() {
+    if (vtyped) { vtyped = ""; draw(); return; }
     if (!rec.game || !rec.game.throws.length) return;
     rec.game.throws.pop();
     if (rec.game.ack > rec.game.throws.length) rec.game.ack = 0;
@@ -423,17 +491,17 @@ export function mount(root, ctx) {
     const x01 = st.kind === "x01";
     const legsLine = st.cfg.bestOf > 1 ? " · Legs " + st.players.map(q => q.legs).join(":") : "";
     const detail = x01
-      ? "Ausgemacht mit " + M.label(L.dart) + " nach " + U.plural(L.darts, "Dart", "Darts") + " · Ø " + U.fmt1(L.avg) + legsLine
+      ? (L.dart ? "Ausgemacht mit " + M.label(L.dart) + " nach " : "Checkout " + L.checkout + " nach ") + U.plural(L.darts, "Dart", "Darts") + " · Ø " + U.fmt1(L.avg) + legsLine
       : "Alles zu nach " + U.plural(L.darts, "Dart", "Darts") + " · " + L.score + " Punkte · MPR " + U.fmt2(L.mpr) + legsLine;
     const match = L.type === "match";
     const title = match ? (solo ? "Geschafft!" : p.name + " gewinnt!") : p.name + " holt das Leg";
     const body = match && !solo ? matchSummary(st) : null;
     const buttons = match ? [
-      { label: "↶ Letzter Dart", kind: "link", run: () => { winDlg = null; undo(); } },
+      { label: L.dart ? "↶ Letzter Dart" : "↶ Zurück", kind: "link", run: () => { winDlg = null; undo(); } },
       { label: "Fertig", kind: "ghost", run: () => { winDlg = null; finish(false); } },
       { label: "Revanche", run: () => { winDlg = null; finish(true); } }
     ] : [
-      { label: "↶ Letzter Dart", kind: "link", run: () => { winDlg = null; undo(); } },
+      { label: L.dart ? "↶ Letzter Dart" : "↶ Zurück", kind: "link", run: () => { winDlg = null; undo(); } },
       { label: "Nächstes Leg", run: () => { winDlg = null; g.ack = g.throws.length; save(); draw(); } }
     ];
     const d = U.dialog(h, layer, { emoji: match ? "🏆" : "🎯", title, text: detail, body, buttons, dismiss: false });
@@ -514,6 +582,11 @@ export function mount(root, ctx) {
   const offKeys = U.keys(wrap, ctx, e => {
     if (screen !== "play" || !rec.game) return false;
     const k = e.key;
+    if (rec.input === "visit" && state().kind === "x01" && !e.ctrlKey) {
+      if (/^[0-9]$/.test(k)) { typeVisit(k); return true; }
+      if (k === "Enter") { commitVisit(); return true; }
+      if (k === "Backspace") { if (vtyped) { vtyped = vtyped.slice(0, -1); draw(); } else undo(); return true; }
+    }
     if ((e.ctrlKey && (k === "z" || k === "Z")) || (k === "Backspace" && !typed)) { undo(); return true; }
     if (e.ctrlKey) return false;
     if (k === "Backspace") { typed = ""; clearTimeout(typedTimer); return true; }

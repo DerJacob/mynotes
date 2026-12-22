@@ -1,11 +1,13 @@
 // =====================================================================
-// Würfelblock (Kniffel) – der bekannte Block für echte Würfel: oberer Teil mit Bonus ab 63, unterer Teil,
+// Würfelblock (Kniffel) – der bekannte Block: oberer Teil mit Bonus ab 63, unterer Teil,
 // Summen automatisch, Eintragen per Antippen mit passenden Vorschlägen. Für 1–8 Spieler.
+// Mit echten Würfeln oder mit Würfeln in der App (5 Würfel, 3 Würfe, Würfel halten; ein Tipp trägt die Punkte ein).
 // Bausteine: bar-ui.js · Stile: games.css (bar-)
 //
 // Spielstand (über ctx.save):
-//   { v: 1, game: { players, sheet: [{ [Feld]: Punkte } je Spieler], t0 } | null,
-//     last: { players } (Vorschlag fürs nächste Mal), played,
+//   { v: 1, game: { players, sheet: [{ [Feld]: Punkte } je Spieler], t0, roll } | null,
+//     roll: Würfel in der App { p: Spieler, d: [5 × 0–6], hold: [5 × bool], left: 0–3 } (nur mit dice),
+//     last: { players } (Vorschlag fürs nächste Mal), dice: true = in der App würfeln, played,
 //     stats: { [name klein]: { name, games, wins, best, total, kniffel, bonus, t } },
 //     history: [{ t, names, totals, winner }] (neueste zuerst, höchstens 12) }
 // =====================================================================
@@ -43,6 +45,33 @@ export function options(cat) {
 }
 export const allowed = (cat, v) => v === 0 || options(cat).includes(v);
 
+/** Punkte, die fünf Würfel in einem Feld bringen (0 = passt nicht, also streichen) */
+export function scoreOf(cat, dice) {
+  const d = (dice || []).filter(x => x >= 1 && x <= 6);
+  if (d.length !== 5) return 0;
+  const cnt = [0, 0, 0, 0, 0, 0, 0];
+  for (const x of d) cnt[x]++;
+  const sum = d.reduce((a, b) => a + b, 0), most = Math.max(...cnt);
+  const run = need => { for (let a = 1; a + need - 1 <= 6; a++) { let ok = true; for (let k = 0; k < need; k++) if (!cnt[a + k]) ok = false; if (ok) return true; } return false; };
+  switch (cat.id) {
+    case "three": return most >= 3 ? sum : 0;
+    case "four": return most >= 4 ? sum : 0;
+    case "full": return cnt.includes(3) && cnt.includes(2) ? cat.value : 0;
+    case "small": return run(4) ? cat.value : 0;
+    case "large": return run(5) ? cat.value : 0;
+    case "kniffel": return most === 5 ? cat.value : 0;
+    case "chance": return sum;
+    default: return cat.kind === "up" ? cnt[cat.face] * cat.face : 0;
+  }
+}
+const freshRoll = p => ({ p, d: [0, 0, 0, 0, 0], hold: [false, false, false, false, false], left: 3 });
+function normRoll(r) {
+  if (!r || typeof r !== "object" || !Array.isArray(r.d) || r.d.length !== 5) return null;
+  const d = r.d.map(x => Number.isInteger(x) && x >= 1 && x <= 6 ? x : 0);
+  const left = d.some(x => !x) ? 3 : Math.max(0, Math.min(3, Math.round(+r.left || 0)));
+  return { p: Math.max(0, Math.round(+r.p || 0)), d, hold: d.map((x, i) => !!x && !!(r.hold && r.hold[i])), left };
+}
+
 /** Summen eines Zettels */
 export function totals(sheet) {
   sheet = sheet || {};
@@ -72,7 +101,7 @@ function normGame(g) {
     for (const c of CATS) if (Number.isFinite(src[c.id]) && allowed(c, src[c.id])) out[c.id] = src[c.id];
     return out;
   });
-  return { players, sheet, t0: +g.t0 || Date.now() };
+  return { players, sheet, t0: +g.t0 || Date.now(), roll: normRoll(g.roll) };
 }
 
 function normRecord(r) {
@@ -82,6 +111,7 @@ function normRecord(r) {
     v: 1,
     game: normGame(r.game),
     last: { players: last },
+    dice: !!r.dice,
     played: +r.played || 0,
     stats: r.stats && typeof r.stats === "object" ? r.stats : {},
     history: Array.isArray(r.history) ? r.history.filter(e => e && e.t).slice(0, MAX_HISTORY) : []
@@ -128,7 +158,12 @@ export function mount(root, ctx) {
           }) }, "Verwerfen"))));
     }
     box.appendChild(h("h2", { class: "bar-h2" }, rec.game ? "Neues Spiel" : "Würfelblock"));
-    box.appendChild(h("p", { class: "bar-hint-s" }, "Für echte Würfel: Ihr würfelt, die App rechnet. Feld antippen, Punkte auswählen – Summen und Bonus (ab " + BONUS_AT + " oben: +" + BONUS + ") kommen von allein."));
+    box.appendChild(h("p", { class: "bar-hint-s" }, rec.dice
+      ? "Die App würfelt: Würfel antippen = halten, bis zu drei Würfe. Dann ein Feld antippen – die Punkte stehen schon da. Summen und Bonus (ab " + BONUS_AT + " oben: +" + BONUS + ") kommen von allein."
+      : "Für echte Würfel: Ihr würfelt, die App rechnet. Feld antippen, Punkte auswählen – Summen und Bonus (ab " + BONUS_AT + " oben: +" + BONUS + ") kommen von allein."));
+    box.appendChild(U.label(h, "Würfel"));
+    box.appendChild(U.segmented(h, [{ id: "real", label: "Echte Würfel" }, { id: "app", label: "In der App würfeln" }], rec.dice ? "app" : "real",
+      v => { rec.dice = v === "app"; save(); draw(); }, { label: "Würfel" }));
     box.appendChild(U.label(h, "Spieler · " + setup.players.length));
     box.appendChild(playerList());
     box.appendChild(h("button", { type: "button", class: "btn bar-go", onclick: start }, rec.game ? "Neues Spiel starten" : "Los geht's"));
@@ -214,7 +249,7 @@ export function mount(root, ctx) {
     const go = () => {
       rec.last = { players: players.slice() };
       setup.players = players.slice();
-      rec.game = { players, sheet: players.map(() => ({})), t0: Date.now() };
+      rec.game = { players, sheet: players.map(() => ({})), t0: Date.now(), roll: null };
       save();
       screen = "play";
       draw();
@@ -232,10 +267,50 @@ export function mount(root, ctx) {
   // ------------------------------------------------------------------
   // Block
   // ------------------------------------------------------------------
+  /** Würfel in der App: Stand für den Spieler, der dran ist (neuer Spieler = neue Würfel) */
+  function roll() {
+    const g = rec.game, cur = current(g);
+    if (!rec.dice || cur == null) return null;
+    if (!g.roll || g.roll.p !== cur) g.roll = freshRoll(cur);
+    return g.roll;
+  }
+  const rolled = R => !!R && R.left < 3;
+  function throwDice() {
+    const R = roll();
+    if (!R || !R.left) return;
+    R.d = R.d.map((x, i) => R.hold[i] && x ? x : 1 + Math.floor(Math.random() * 6));
+    R.left--;
+    save();
+    U.buzz(14);
+    draw();
+    const tray = wrap.querySelector(".bar-dice");
+    if (tray) tray.querySelectorAll(".bar-die:not(.held)").forEach((el, k) => { el.style.animationDelay = (k * 0.04) + "s"; el.classList.add("rolling"); });
+    if (R.d.every(x => x === R.d[0])) flash("🎲 Kniffel – fünf " + R.d[0] + "er!");
+  }
+  function diceTray(cur) {
+    const R = roll();
+    if (!R) return null;
+    const PIP = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+    const die = (x, i) => h("button", {
+      type: "button", class: "bar-die" + (R.hold[i] ? " held" : "") + (x ? "" : " blank"), disabled: !x || !R.left,
+      "aria-pressed": String(!!R.hold[i]), "aria-label": x ? "Würfel " + (i + 1) + ": " + x + (R.hold[i] ? ", gehalten" : "") : "Würfel " + (i + 1),
+      onclick: () => { R.hold[i] = !R.hold[i]; save(); U.buzz(6); draw(); }
+    }, Array.from({ length: 9 }, (_, k) => h("i", { class: x && PIP[x].includes(k) ? "on" : "" })));
+    const hint = !rolled(R) ? "Erst würfeln, dann eintragen."
+      : R.left ? "Würfel antippen = halten. Oder gleich ein Feld wählen."
+      : "Kein Wurf mehr – wähle ein Feld.";
+    return h("div", { class: "bar-dicebox" },
+      h("div", { class: "bar-dice" }, R.d.map(die)),
+      h("div", { class: "bar-dicebar" },
+        h("button", { type: "button", class: "btn bar-roll", disabled: !R.left, onclick: throwDice }, "🎲 Würfeln", h("small", null, R.left ? " · noch " + R.left : " · fertig")),
+        h("span", { class: "bar-dicehint" }, hint)));
+  }
+
   function playView() {
     const g = rec.game, n = g.players.length;
     const many = n >= 5;
     const cur = current(g);
+    const R = roll(), live = rolled(R);
     const T = g.sheet.map(totals);
     const best = Math.max(...T.map(t => t.total));
     const cols = { gridTemplateColumns: "var(--kn-lc) repeat(" + n + ", minmax(0, 1fr))" };
@@ -252,11 +327,12 @@ export function mount(root, ctx) {
     const cell = (c, i) => {
       const v = g.sheet[i][c.id];
       const has = Number.isFinite(v);
+      const pv = live && i === cur && !has ? scoreOf(c, R.d) : null;   // Vorschau aus den Würfeln
       return h("button", {
-        type: "button", class: "bar-kn-cell" + (has ? (v === 0 ? " struck" : " set") : "") + (i === cur && !has ? " turn" : ""),
-        "aria-label": c.label + ", " + g.players[i] + ": " + (has ? (v === 0 ? "gestrichen" : v) : "frei"),
-        onclick: () => pick(c, i)
-      }, has ? (v === 0 ? "–" : String(v)) : "");
+        type: "button", class: "bar-kn-cell" + (has ? (v === 0 ? " struck" : " set") : "") + (i === cur && !has ? " turn" : "") + (pv != null ? " pv" + (pv ? "" : " zero") : ""),
+        "aria-label": c.label + ", " + g.players[i] + ": " + (has ? (v === 0 ? "gestrichen" : v) : pv != null ? "frei, würde " + pv + " bringen" : "frei"),
+        onclick: () => pv != null ? take(c, i, pv) : pick(c, i)
+      }, has ? (v === 0 ? "–" : String(v)) : pv ? String(pv) : "");
     };
     const row = (label, cells, cls = "") => h("div", { class: "bar-kn-row " + cls, style: cols }, h("span", { class: "bar-kn-l" }, label), cells);
     const rows = [];
@@ -269,7 +345,25 @@ export function mount(root, ctx) {
     rows.push(row(many ? "Unten" : "Gesamt unten", T.map(t => h("span", { class: "bar-kn-sum" }, String(t.lower))), "sumrow"));
     rows.push(row(many ? "Gesamt" : "Endsumme", T.map(t => h("span", { class: "bar-kn-total" + (t.total === best && t.total > 0 ? " lead" : "") }, String(t.total))), "sumrow total"));
     return h("div", { class: "bar-kplay" + (many ? " many" : ""), vars: { "--kn-lc": many ? "64px" : n >= 4 ? "92px" : "112px" } },
-      head, status, h("div", { class: "bar-kn" }, nameRow, rows));
+      head, status, cur != null ? diceTray(cur) : null, h("div", { class: "bar-kn" }, nameRow, rows));
+  }
+
+  /** Mit den Würfeln der App eintragen: ein Tipp genügt, Streichen (0) wird nachgefragt */
+  function take(c, i, v) {
+    const go = () => { enter(c, i, v); rec.game.roll = null; save(); draw(); };
+    if (v) go();
+    else U.confirm(h, layer, { title: c.label + " streichen?", text: "Mit diesen Würfeln gibt es hier 0 Punkte.", yes: "Streichen", run: go });
+  }
+  /** Wert eintragen, Bonus und Kniffel feiern */
+  function enter(c, i, x) {
+    const g = rec.game;
+    const before = totals(g.sheet[i]);
+    g.sheet[i][c.id] = x;
+    save();
+    U.buzz(8);
+    const t = totals(g.sheet[i]);
+    if (t.bonus && !before.bonus) flash("🎉 " + g.players[i] + " hat den Bonus: +" + BONUS);
+    else if (c.id === "kniffel" && x) flash("🎲 Kniffel für " + g.players[i] + "!");
   }
 
   /** Feld antippen: Auswahl passend zum Feld */
@@ -277,16 +371,7 @@ export function mount(root, ctx) {
     const g = rec.game;
     const v = g.sheet[i][c.id];
     const has = Number.isFinite(v);
-    const choose = x => {
-      const before = totals(g.sheet[i]);
-      g.sheet[i][c.id] = x;
-      save();
-      U.buzz(8);
-      const t = totals(g.sheet[i]);
-      if (t.bonus && !before.bonus) flash("🎉 " + g.players[i] + " hat den Bonus: +" + BONUS);
-      else if (c.id === "kniffel" && x) flash("🎲 Kniffel für " + g.players[i] + "!");
-      draw();
-    };
+    const choose = x => { enter(c, i, x); draw(); };
     const opts = options(c);
     let grid;
     if (c.kind === "up") {
@@ -372,7 +457,7 @@ export function mount(root, ctx) {
   function finish(again) {
     const g = rec.game;
     record();
-    rec.game = again ? { players: g.players.slice(), sheet: g.players.map(() => ({})), t0: Date.now() } : null;
+    rec.game = again ? { players: g.players.slice(), sheet: g.players.map(() => ({})), t0: Date.now(), roll: null } : null;
     screen = again ? "play" : "lobby";
     save();
     draw();

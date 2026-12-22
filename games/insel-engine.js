@@ -10,6 +10,8 @@
 // =====================================================================
 
 import { rulesFor, setBotRules, reviveBot, changeRules as changeRulesBase } from "./rules-split.js?v=1";
+import { duText } from "./du-text.js?v=1";
+export { duText };
 import * as ST from "./insel-stats.js?v=1";
 
 export const RES = ["wood", "brick", "sheep", "wheat", "ore"];
@@ -517,7 +519,7 @@ export function revive(G) {
 // ---------------------------------------------------------------------
 // Hilfen
 // ---------------------------------------------------------------------
-function log(G, p, text) { G.log.push({ p, text, t: G.turn }); if (G.log.length > 250) G.log.splice(0, G.log.length - 250); }
+function log(G, p, text) { text = duText(text); G.log.push({ p, text, t: G.turn }); if (G.log.length > 250) G.log.splice(0, G.log.length - 250); }
 /** Ereignis für Animationen und Töne (wird bei jeder Aktion neu gefüllt) */
 function fx(G, e) { (G.fx || (G.fx = [])).push(e); }
 function give(G, p, r, n) {
@@ -1172,11 +1174,23 @@ const ACTIONS = {
     G.offer = null; G.phase = "main";
     if (!accept) {
       // Absagen unter Bots nicht protokollieren – das wären sonst sehr viele Zeilen
-      if (!G.players[o.to].bot || !G.players[o.from].bot) log(G, o.to, G.players[o.to].name + " lehnt das Angebot von " + G.players[o.from].name + " ab.");
+      if (!G.players[o.to].bot || !G.players[o.from].bot) log(G, o.to, G.players[o.to].name + (o.counter ? " lehnt den Gegenvorschlag von " : " lehnt das Angebot von ") + G.players[o.from].name + " ab.");
       return;
     }
-    const err = doTrade(G, o.to, o.give, o.get);
+    // Gegenvorschlag: der Spieler am Zug (o.to) gibt, was der andere möchte
+    const err = o.counter ? doTrade(G, o.from, o.get, o.give) : doTrade(G, o.to, o.give, o.get);
     if (err) log(G, o.to, "Tausch nicht möglich: " + err);
+  },
+  /** Gegenvorschlag des Gefragten (einmal je Angebot): der Spieler am Zug entscheidet dann neu */
+  counter(G, { give: g, get }) {
+    if (G.phase !== "offer" || !G.offer) return "Es liegt kein Angebot vor.";
+    const o = G.offer;
+    if (o.counter) return "Auf einen Gegenvorschlag gibt es keinen weiteren.";
+    if (!total(g) || !total(get)) return "Beide Seiten müssen etwas geben.";
+    for (const r of RES) if ((g[r] || 0) > G.players[o.to].res[r]) return "Dafür fehlen dir Karten.";
+    G.offer = { from: o.to, to: o.from, give: { ...zero(), ...g }, get: { ...zero(), ...get }, counter: true };
+    log(G, o.to, G.players[o.to].name + " macht " + G.players[o.from].name + " einen Gegenvorschlag.");
+    fx(G, { k: "offer", from: o.to, to: o.from, counter: true });
   },
   end(G) {
     if (G.phase !== "main") return "Du kannst deinen Zug jetzt nicht beenden.";
@@ -1388,7 +1402,8 @@ export function botAccepts(G, bi, offer) {
   // offer: { give (vom Anbieter an den Bot), get (vom Bot an den Anbieter) }
   const bot = G.players[bi];
   for (const r of RES) if ((offer.get[r] || 0) > bot.res[r]) return false;
-  if (vp(G, G.cur, false) >= rulesFor(G, G.cur).vpToWin - 2 && bot.level !== "easy") return false;
+  const partner = offer.from != null ? offer.from : G.cur;   // nicht mit jemandem handeln, der kurz vor dem Sieg steht
+  if (vp(G, partner, false) >= rulesFor(G, partner).vpToWin - 2 && bot.level !== "easy") return false;
   const w = valueWeights(G, bi);
   let gain = 0, loss = 0;
   for (const r of RES) { gain += (offer.give[r] || 0) * w[r]; loss += (offer.get[r] || 0) * w[r]; }
@@ -1499,7 +1514,7 @@ export function botAction(G, pi) {
       }
       return { type: "gold", p: pi, res };
     }
-    case "offer": return { type: "respond", accept: botAccepts(G, pi, { give: G.offer.give, get: G.offer.get }) };
+    case "offer": return { type: "respond", accept: botAccepts(G, pi, { give: G.offer.give, get: G.offer.get, from: G.offer.from }) };
     case "robber": return chooseRobber(G, pi);
     case "steal": {
       const t = currentStealTargets(G).sort((a, c) => vp(G, c, false) - vp(G, a, false) || handSize(G.players[c]) - handSize(G.players[a]));
