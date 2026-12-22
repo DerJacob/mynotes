@@ -13,6 +13,7 @@ import { PUZZLES, PUZZLE_ORDER } from "./raetsel-data.js?v=1";
 
 /** Abschnitte der Spieleseite (in dieser Reihenfolge) */
 export const CATEGORIES = [
+  { id: "bar", title: "Bar & Spieleabend", emoji: "🍻", desc: "Punkte zählen am Tisch: Dart, Kicker, Karten und Würfel – ohne Zettel." },
   { id: "brett", title: "Brettspiele", emoji: "🎲", desc: "Klassiker vom Spieltisch – gegen Bots oder zu mehreren an einem Gerät." },
   { id: "pc", title: "PC-Spiele", emoji: "🎮", desc: "Action, Bauen und Strategie – mit Tastatur, Maus oder Touch." },
   { id: "denk", title: "Denkspiele", emoji: "🧩", desc: "Knobeleien und Logikrätsel. Mit Tipp und Lösung, wenn es hakt." }
@@ -145,8 +146,97 @@ export const GAMES = [
     desc: "Ein Rundenstrategiespiel: Städte gründen, Forschung, Handel und Reiche – das bauen wir als Nächstes.",
     soon: true
   },
-  ...PUZZLE_ORDER.map(puzzleEntry)
+  ...PUZZLE_ORDER.map(puzzleEntry),
+  {
+    id: "dart",
+    cat: "bar",
+    title: "Dart",
+    emoji: "🎯",
+    desc: "301, 501 und 701 mit Double-Out und Checkout-Hilfe, dazu Cricket. 1–8 Spieler, Legs, Ø und Statistik.",
+    more: "Eingabe pro Dart (Single, Double, Triple), Überwerfen wird erkannt, Double-In und Master-Out sind wählbar. Die Checkout-Hilfe zeigt die gängigen Profi-Wege ab 170 und passt sich den übrigen Darts an. Rückgängig geht auch über Spielerwechsel hinweg.",
+    load: () => import("./bar-dart.js?v=1"),
+    summary: r => {
+      if (!r) return "Noch nicht gespielt";
+      const run = r.game ? "Spiel läuft · " : "";
+      const co = Math.max(0, ...Object.values(r.stats || {}).map(s => (s && s.bestCheckout) || 0));
+      return run + (r.played ? fmt(r.played) + (r.played === 1 ? " Spiel" : " Spiele") + (co ? " · bester Checkout " + co : "") : "Noch kein Spiel beendet");
+    },
+    merge: (a, b) => {
+      const n = (b.t || 0) >= (a.t || 0) ? b : a;
+      return { v: 1, cfg: n.cfg, game: n.game || null, stats: mergePlayers(a.stats, b.stats), played: Math.max(a.played || 0, b.played || 0), history: mergeHistory(a.history, b.history, 12) };
+    }
+  },
+  {
+    id: "kicker",
+    cat: "bar",
+    title: "Kicker & Co.",
+    emoji: "⚽",
+    desc: "Großer Spielstand für Kicker, Tischtennis oder frei: Hälfte antippen = Punkt, mit Sätzen und Aufschlag.",
+    load: () => import("./bar-counter.js?v=1"),
+    summary: r => {
+      if (!r) return "Noch nicht gespielt";
+      const run = Array.isArray(r.pts) && r.pts.length ? "Spiel läuft · " : "";
+      return run + (r.played ? fmt(r.played) + (r.played === 1 ? " Spiel" : " Spiele") : "Noch kein Spiel beendet");
+    },
+    merge: (a, b) => {
+      const n = (b.t || 0) >= (a.t || 0) ? b : a;
+      return { ...n, played: Math.max(a.played || 0, b.played || 0), history: mergeHistory(a.history, b.history, 12) };
+    }
+  },
+  {
+    id: "block",
+    cat: "bar",
+    title: "Punkteblock",
+    emoji: "📋",
+    desc: "Für jedes Karten- und Würfelspiel: Spieler, Runden, Summe und wer vorn liegt – mit Ziel, z. B. 500.",
+    more: "Uno, Skat, Wizard, Rommé, Phase 10 … Runde eintragen und mit ✓ bestätigen, Einträge antippen und ändern, Minuspunkte über ±. Ziel wahlweise „wer zuerst 500 hat, gewinnt“ oder „… verliert“.",
+    load: () => import("./bar-block.js?v=1"),
+    summary: r => {
+      if (!r) return "Noch nicht gespielt";
+      const g = r.game;
+      const run = g ? "Block läuft" + (Array.isArray(g.rounds) && g.rounds.length ? " · Runde " + (g.rounds.length + 1) : "") + " · " : "";
+      return run + (r.played ? fmt(r.played) + (r.played === 1 ? " Block" : " Blöcke") + " beendet" : "Noch kein Block beendet");
+    },
+    merge: (a, b) => {
+      const n = (b.t || 0) >= (a.t || 0) ? b : a;
+      return { ...n, played: Math.max(a.played || 0, b.played || 0), history: mergeHistory(a.history, b.history, 12) };
+    }
+  },
+  {
+    id: "kniffel",
+    cat: "bar",
+    title: "Würfelblock (Kniffel)",
+    emoji: "🎲",
+    desc: "Der Würfelblock für echte Würfel: Summen und Bonus rechnet er selbst, Eintragen per Antippen. Für 1–8 Spieler.",
+    load: () => import("./bar-kniffel.js?v=1"),
+    summary: r => {
+      if (!r) return "Noch nicht gespielt";
+      const run = r.game ? "Spiel läuft · " : "";
+      const best = Math.max(0, ...Object.values(r.stats || {}).map(s => (s && s.best) || 0));
+      return run + (r.played ? fmt(r.played) + (r.played === 1 ? " Spiel" : " Spiele") + (best ? " · Rekord " + best : "") : "Noch kein Spiel beendet");
+    },
+    merge: (a, b) => {
+      const n = (b.t || 0) >= (a.t || 0) ? b : a;
+      return { ...n, stats: mergePlayers(a.stats, b.stats), played: Math.max(a.played || 0, b.played || 0), history: mergeHistory(a.history, b.history, 12) };
+    }
+  }
 ];
+
+/** Statistik je Spieler aus zwei Ständen: je Zahl das Maximum, der Name vom neueren */
+function mergePlayers(a, b) {
+  const out = { ...(a || {}) };
+  for (const [k, v] of Object.entries(b || {})) {
+    const o = out[k];
+    if (!o || typeof o !== "object") { out[k] = v; continue; }
+    const m = { ...o, ...v };
+    for (const f of new Set([...Object.keys(o), ...Object.keys(v)])) {
+      if (typeof o[f] === "number" || typeof v[f] === "number") m[f] = Math.max(+o[f] || 0, +v[f] || 0);
+    }
+    m.name = (v.t || 0) >= (o.t || 0) ? v.name : o.name;
+    out[k] = m;
+  }
+  return out;
+}
 
 /** Katalog-Eintrag für ein Rätsel aus raetsel-data.js (alle teilen sich raetsel.js) */
 function puzzleEntry(id) {
