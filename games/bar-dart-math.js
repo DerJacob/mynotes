@@ -37,6 +37,23 @@ export function valid(d) {
   return Number.isInteger(d.n) && d.n >= 1 && d.n <= 20 && (d.m === 1 || d.m === 2 || d.m === 3);
 }
 
+/**
+ * Ganze Aufnahme statt einzelner Darts (nur X01): 10000 + Summe × 10 + Zahl der Darts (1–3).
+ * Die Darts zählen nur beim Checkout weniger als drei. Mit 3 Darts unmögliche Summen sind ungültig.
+ */
+export const VISIT = 10000;
+const IMPOSSIBLE = new Set([163, 166, 169, 172, 173, 175, 176, 178, 179]);
+export const visitOk = total => Number.isInteger(total) && total >= 0 && total <= 180 && !IMPOSSIBLE.has(total);
+export const packVisit = (total, darts = 3) => VISIT + total * 10 + Math.max(1, Math.min(3, darts | 0));
+export const isVisit = x => Number.isInteger(x) && x >= VISIT;
+export const unpackVisit = x => ({ total: Math.floor((x - VISIT) / 10), darts: (x - VISIT) % 10 || 3 });
+/** Gültiger Eintrag der Wurfliste: ein Dart oder eine ganze Aufnahme */
+export function validEntry(x) {
+  if (!Number.isInteger(x)) return false;
+  if (isVisit(x)) { const v = unpackVisit(x); return visitOk(v.total) && v.darts >= 1 && v.darts <= 3; }
+  return valid(unpack(x));
+}
+
 /** Kurzform zum Speichern: 320 = T20, 225 = Bull, 125 = 25, 0 = daneben */
 export const pack = d => d && d.m ? d.m * 100 + d.n : 0;
 export const unpack = x => {
@@ -88,8 +105,45 @@ export function x01(cfgIn, throws) {
   let turn = [], turnStart = null;
   const legLog = [];
   for (const raw of throws || []) {
+    if (winner != null) break;
+    if (isVisit(raw)) {
+      // Ganze Aufnahme (nur am Anfang einer Aufnahme): Summe zählt, Checkout und Double-In nach Ansage
+      const { total, darts: k } = unpackVisit(raw);
+      if (turn.length || !visitOk(total)) break;
+      used++;
+      const p = P[cur];
+      const before = { rest: p.rest, inn: p.inn };
+      if (!p.inn && total > 0) p.inn = true;   // Double-In: wer etwas eintragen kann, hat das Double getroffen
+      const after = p.rest - total;
+      p.darts += after === 0 ? k : 3; p.legDarts += after === 0 ? k : 3;
+      p.visits++;
+      if (after < 0 || (after === 1 && cfg.out !== "single")) {
+        p.inn = before.inn;
+        last = { type: "bust", player: cur, at: used, rest: p.rest, darts: [], total, visit: true };
+        cur = (cur + 1) % n;
+        continue;
+      }
+      p.rest = after; p.points += total; p.legPoints += total;
+      p.high = Math.max(p.high, total);
+      if (after === 0) {
+        p.bestCheckout = Math.max(p.bestCheckout, before.rest);
+        p.legs++;
+        const avg = average(p.legPoints, p.legDarts);
+        legLog.push({ winner: cur, darts: p.legDarts, checkout: before.rest, dart: null, avg });
+        const done = p.legs >= need;
+        last = { type: done ? "match" : "leg", player: cur, at: used, checkout: before.rest, dart: null, darts: p.legDarts, avg, visit: [] };
+        if (done) { winner = cur; break; }
+        leg++; starter = (starter + 1) % n; cur = starter;
+        for (const q of P) { q.rest = start; q.inn = cfg.in !== "double"; q.legDarts = 0; q.legPoints = 0; }
+        continue;
+      }
+      if (total === 180) p.n180++;
+      last = { type: "turn", player: cur, at: used, total, darts: [], visit: true };
+      cur = (cur + 1) % n;
+      continue;
+    }
     const d = typeof raw === "number" ? unpack(raw) : raw;
-    if (winner != null || !valid(d)) break;
+    if (!valid(d)) break;
     used++;
     const p = P[cur];
     if (!turn.length) turnStart = { rest: p.rest, inn: p.inn, points: p.points, legPoints: p.legPoints };

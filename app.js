@@ -369,7 +369,10 @@ function initials(name) {
 // ---------------------------------------------------------------------
 function toast(text, opts = {}) {
   let box = $(".toasts");
-  if (!box) { box = h("div", { class: "toasts", role: "status", "aria-live": "polite" }); document.body.appendChild(box); }
+  if (!box) box = h("div", { class: "toasts", role: "status", "aria-live": "polite" });
+  // im Vollbild (z. B. bei einem Spiel) im Vollbild-Element zeigen – sonst wäre der Hinweis unsichtbar
+  const host = document.fullscreenElement || document.webkitFullscreenElement || document.body;
+  if (box.parentNode !== host) host.appendChild(box);
   const el = h("div", { class: "toast" + (opts.bad ? " bad" : "") }, h("span", { class: "grow" }, text));
   if (opts.action) {
     el.appendChild(h("button", { onclick: () => { el.remove(); opts.action.run(); } }, opts.action.label));
@@ -3352,7 +3355,7 @@ function gamesApi() {
 function renderGames(main) {
   if (gamesMod) { gamesMod.render(main, gamesApi()); return; }
   replace(main, h("div", { class: "main-empty" }, h("span", { class: "spinner" }), h("div", null, "Spiele werden geladen …")));
-  import("./games/shell.js?v=36").then(m => {
+  import("./games/shell.js?v=37").then(m => {
     gamesMod = m;
     if (!S.unlocked || S.route.view !== "games" || $(".main") !== main) return;
     m.render(main, gamesApi());

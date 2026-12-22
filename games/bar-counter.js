@@ -1,10 +1,11 @@
 // =====================================================================
 // Kicker & Co. – großer Spielstand für zwei Seiten: Hälfte antippen = Punkt, „−“ = zurück.
-// Kicker (bis 10, zwei Gewinnsätze), Tischtennis (bis 11 mit 2 Vorsprung, drei Gewinnsätze, Aufschlag) oder frei.
+// Kicker (bis 10, zwei Gewinnsätze), Tischtennis (bis 11 mit 2 Vorsprung, drei Gewinnsätze, Aufschlag), frei
+// oder mit eigenen Regeln (bis X Punkte, mit oder ohne 2 Punkte Vorsprung, 1–5 Gewinnsätze – z. B. Badminton, Beachvolleyball).
 // Bausteine: bar-ui.js · Stile: games.css (bar-)
 //
 // Spielstand (über ctx.save):
-//   { v: 1, mode, names: [A, B], pts: ["a" | "b", …] (alle Punkte des laufenden Spiels), swapped, serve: "a" | "b",
+//   { v: 1, mode, custom: { to, by, sets } (eigene Regeln), names: [A, B], pts: ["a" | "b", …] (alle Punkte des laufenden Spiels), swapped, serve: "a" | "b",
 //     played, history: [{ t, mode, names, sets: [[a, b] …], winner: 0 | 1 | null }] (neueste zuerst, höchstens 12) }
 // Der Stand (Sätze, Sieger, Aufschlag) wird jedes Mal aus der Punkte-Liste nachgerechnet.
 // =====================================================================
@@ -17,11 +18,20 @@ export const RULES = {
   frei: { label: "Frei", to: 0, by: 0, sets: 0, rule: "Einfach zählen – ohne Ziel" }
 };
 const DEFAULT_NAMES = ["Team Gelb", "Team Blau"];
+const SETS_WORD = { 1: "ein Gewinnsatz", 2: "zwei Gewinnsätze", 3: "drei Gewinnsätze", 4: "vier Gewinnsätze", 5: "fünf Gewinnsätze" };
+const clampInt = (v, lo, hi, d) => { const n = Math.round(+v); return Number.isFinite(n) ? Math.max(lo, Math.min(hi, n)) : d; };
+/** Eigene Regeln: bis to Punkte, by = 1 oder 2 Punkte Vorsprung, sets Gewinnsätze */
+export function customRule(c) {
+  c = c && typeof c === "object" ? c : {};
+  const to = clampInt(c.to, 1, 99, 21), by = c.by === 2 ? 2 : 1, sets = clampInt(c.sets, 1, 5, 1);
+  return { label: "Eigene", to, by, sets, rule: "Bis " + to + (by === 2 ? ", 2 Punkte Vorsprung" : "") + " · " + SETS_WORD[sets] };
+}
+export const rulesFor = (mode, custom) => mode === "eigen" ? customRule(custom) : RULES[mode] || RULES.kicker;
 const MAX_HISTORY = 12;
 
 /** Stand aus allen Punkten: { done: [[a, b] …], cur: [a, b], won: [x, y], winner: 0 | 1 | null, server: 0 | 1 | null, setPoint } */
-export function score(mode, pts, serve = "a") {
-  const R = RULES[mode] || RULES.kicker;
+export function score(mode, pts, serve = "a", custom = null) {
+  const R = rulesFor(mode, custom);
   const done = [], won = [0, 0];
   let cur = [0, 0], winner = null, lastSet = null;
   for (const p of pts || []) {
@@ -52,8 +62,8 @@ export function score(mode, pts, serve = "a") {
  * „−“ für eine Seite: nimmt deren letzten Punkt im laufenden Satz zurück. Ist der Satz noch leer und hat
  * diese Seite den letzten Satz gerade gewonnen, wird der Satzball zurückgenommen. Gibt die neue Liste oder null.
  */
-export function minus(mode, pts, side) {
-  const s = score(mode, pts);
+export function minus(mode, pts, side, custom = null) {
+  const s = score(mode, pts, "a", custom);
   const list = (pts || []).slice();
   if (s.winner == null && s.cur[0] + s.cur[1] === 0) {
     if (list.length && list[list.length - 1] === side) { list.pop(); return list; }
@@ -75,7 +85,9 @@ function normRecord(r) {
   const names = Array.isArray(r.names) && r.names.length === 2 ? U.cleanNames(r.names, "Team") : DEFAULT_NAMES.slice();
   return {
     v: 1,
-    mode: RULES[r.mode] ? r.mode : "kicker",
+    mode: RULES[r.mode] || r.mode === "eigen" ? r.mode : "kicker",
+    custom: (({ to, by, sets }) => ({ to, by, sets }))(customRule(r.custom)),
+    customSet: !!r.customSet,
     names,
     pts: Array.isArray(r.pts) ? r.pts.filter(p => p === "a" || p === "b").slice(0, 5000) : [],
     swapped: !!r.swapped,
@@ -97,25 +109,26 @@ export function mount(root, ctx) {
   const fit = U.fitHeight(wrap, { min: 280 });
   let winDlg = null;
   const save = () => ctx.save(rec);
-  const st = () => score(rec.mode, rec.pts, rec.serve);
+  const st = () => score(rec.mode, rec.pts, rec.serve, rec.custom);
   const sideIdx = s => s === "b" ? 1 : 0;
 
   function draw() {
     const s = st(), R = s.rules;
     const order = rec.swapped ? ["b", "a"] : ["a", "b"];
     const modes = h("div", { class: "bar-cmodes", role: "radiogroup", "aria-label": "Art" },
-      Object.entries(RULES).map(([id, r]) => h("button", {
+      [...Object.entries(RULES), ["eigen", { label: "Eigene" }]].map(([id, r]) => h("button", {
         type: "button", role: "radio", "aria-checked": String(rec.mode === id), class: "bar-cmode" + (rec.mode === id ? " on" : ""),
         onclick: () => setMode(id)
       }, r.label)));
     let line = R.rule;
     if (R.to && s.done.length) line = "Satz " + (s.done.length + (s.winner == null ? 1 : 0)) + " · " + s.done.map(d => d[0] + ":" + d[1]).join(" · ");
+    if (rec.mode === "eigen") line = [line, h("button", { type: "button", class: "bar-link bar-cedit", onclick: editCustom }, "ändern")];
     const halves = h("div", { class: "bar-halves" }, order.map(side => half(side, s)));
     const foot = h("div", { class: "bar-cfoot" },
       h("button", { type: "button", class: "bar-cbtn", onclick: swap }, U.icon("swap"), "Seiten tauschen"),
       h("button", { type: "button", class: "bar-cbtn", onclick: newGame }, "Neues Spiel"),
       U.iconBtn(h, "stats", "Letzte Spiele", showHistory, "bar-cstat"));
-    view.replaceChildren(h("div", { class: "bar-play bar-cplay" }, modes, h("div", { class: "bar-crule" }, line), halves, foot));
+    view.replaceChildren(h("div", { class: "bar-play bar-cplay" }, modes, h("div", { class: "bar-crule" }, ...[].concat(line)), halves, foot));
     syncWin(s);
     fit.update();
   }
@@ -153,7 +166,7 @@ export function mount(root, ctx) {
   }
 
   function takeBack(side) {
-    const list = minus(rec.mode, rec.pts, side);
+    const list = minus(rec.mode, rec.pts, side, rec.custom);
     if (!list) { flash(rec.names[sideIdx(side)] + " hat in diesem Satz noch keinen Punkt"); return; }
     rec.pts = list;
     save();
@@ -183,11 +196,38 @@ export function mount(root, ctx) {
   }
 
   function setMode(id) {
-    if (id === rec.mode) return;
-    const go = () => { if (st().winner != null) record(); rec.mode = id; rec.pts = []; save(); draw(); };
+    if (id === rec.mode) { if (id === "eigen") editCustom(); return; }
+    const go = () => { if (st().winner != null) record(); rec.mode = id; rec.pts = []; save(); draw(); if (id === "eigen" && !rec.customSet) editCustom(); };
     if (rec.pts.length && st().winner == null) {
-      U.confirm(h, layer, { title: "Neues Spiel als " + RULES[id].label + "?", text: "Der laufende Spielstand " + st().cur.join(":") + " wird verworfen.", yes: "Neues Spiel", run: go });
+      U.confirm(h, layer, { title: "Neues Spiel als " + rulesFor(id, rec.custom).label + "?", text: "Der laufende Spielstand " + st().cur.join(":") + " wird verworfen.", yes: "Neues Spiel", run: go });
     } else go();
+  }
+
+  /** Eigene Regeln einstellen: bis wie viele Punkte, Vorsprung, Gewinnsätze */
+  function editCustom() {
+    const c = { ...rec.custom };
+    const body = h("div", { class: "bar-cform" });
+    const stepRow = (label, key, lo, hi, quick) => {
+      const val = h("b", { class: "bar-cval" }, String(c[key]));
+      const set = v => { c[key] = Math.max(lo, Math.min(hi, v)); val.textContent = String(c[key]); };
+      return h("div", { class: "bar-crow" }, h("span", { class: "bar-clabel" }, label),
+        h("div", { class: "bar-cstep" },
+          h("button", { type: "button", class: "bar-sbtn", "aria-label": label + " weniger", onclick: () => set(c[key] - 1) }, "−"), val,
+          h("button", { type: "button", class: "bar-sbtn", "aria-label": label + " mehr", onclick: () => set(c[key] + 1) }, "+")),
+        quick ? h("div", { class: "bar-chips" }, quick.map(q => h("button", { type: "button", class: "bar-chip", onclick: () => set(q) }, String(q)))) : null);
+    };
+    const bySeg = () => U.segmented(h, [{ id: 1, label: "Egal" }, { id: 2, label: "2 Punkte Vorsprung" }], c.by, v => { c.by = v; body.replaceChildren(...rows()); }, { label: "Vorsprung", small: true });
+    const rows = () => [stepRow("Bis Punkte", "to", 1, 99, [5, 7, 10, 11, 15, 21, 25]), h("div", { class: "bar-crow" }, h("span", { class: "bar-clabel" }, "Vorsprung"), bySeg()), stepRow("Gewinnsätze", "sets", 1, 5)];
+    body.replaceChildren(...rows());
+    U.dialog(h, layer, { title: "Eigene Regeln", text: "Zum Beispiel Badminton: bis 21, 2 Punkte Vorsprung, zwei Gewinnsätze.", body, buttons: [
+      { label: "Abbrechen", kind: "ghost" },
+      { label: "Übernehmen", run: () => {
+        const go = () => { rec.custom = (({ to, by, sets }) => ({ to, by, sets }))(customRule(c)); rec.customSet = true; save(); draw(); };
+        if (rec.pts.length && rec.mode === "eigen" && st().winner == null) {
+          U.confirm(h, layer, { title: "Regeln jetzt ändern?", text: "Das laufende Spiel wird mit den neuen Regeln weitergezählt.", yes: "Ändern", run: go });
+        } else go();
+      } }
+    ] });
   }
 
   function newGame() {
@@ -210,7 +250,7 @@ export function mount(root, ctx) {
     let winner = s.winner;
     if (rec.mode === "frei") winner = s.cur[0] === s.cur[1] ? null : s.cur[0] > s.cur[1] ? 0 : 1;
     rec.played++;
-    rec.history = pushHistory(rec.history, { t: Date.now(), mode: rec.mode, names: rec.names.slice(), sets, winner }, MAX_HISTORY);
+    rec.history = pushHistory(rec.history, { t: Date.now(), mode: rec.mode, rule: rec.mode === "eigen" ? s.rules.rule : undefined, names: rec.names.slice(), sets, winner }, MAX_HISTORY);
   }
 
   function showHistory() {
@@ -222,7 +262,7 @@ export function mount(root, ctx) {
         for (const x of sets) if (x[0] !== x[1]) won[x[0] > x[1] ? 0 : 1]++;
         const res = e.mode === "frei" && sets[0] ? sets[0][0] + ":" + sets[0][1] : won[0] + ":" + won[1];
         return h("div", { class: "bar-hrow" },
-          h("div", { class: "bar-hrow-t" }, U.when(e.t) + " · " + ((RULES[e.mode] || RULES.kicker).label)),
+          h("div", { class: "bar-hrow-t" }, U.when(e.t) + " · " + (e.mode === "eigen" ? "Eigene" + (e.rule ? " (" + e.rule + ")" : "") : (RULES[e.mode] || RULES.kicker).label)),
           h("div", { class: "bar-hrow-r" }, h("b", null, names[0] + " " + res + " " + names[1]),
             e.mode !== "frei" && sets.length ? h("span", null, " · " + sets.map(x => x[0] + ":" + x[1]).join(" · ")) : null));
       }))
@@ -236,7 +276,7 @@ export function mount(root, ctx) {
     if (winDlg) return;
     const w = s.winner;
     const d = U.dialog(h, layer, {
-      emoji: rec.mode === "tt" ? "🏓" : "⚽", title: rec.names[w] + " gewinnt " + s.won[w] + ":" + s.won[1 - w],
+      emoji: rec.mode === "tt" ? "🏓" : rec.mode === "eigen" ? "🏆" : "⚽", title: rec.names[w] + " gewinnt " + s.won[w] + ":" + s.won[1 - w],
       text: "Sätze " + s.done.map(x => x[0] + ":" + x[1]).join(" · ") + " – " + rec.names[0] + " gegen " + rec.names[1],
       dismiss: false,
       buttons: [

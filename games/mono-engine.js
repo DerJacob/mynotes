@@ -9,6 +9,8 @@ import * as ST from "./mono-stats.js?v=2";
 import { FIELDS, GROUPS, GROUP_ORDER, GROUP_FIELDS, RAILS, UTILS, RAIL_RENT, CHANCE, CHEST, CARD_BY_ID, JAIL, GO, BUYABLE, PLAYER_COLORS, TOKENS } from "./mono-data.js?v=1";
 export { FIELDS, GROUPS, GROUP_ORDER, GROUP_FIELDS, RAILS, UTILS, CARD_BY_ID, JAIL, BUYABLE, PLAYER_COLORS, TOKENS };
 export { TOKEN_NAME, CHANCE, CHEST } from "./mono-data.js?v=1";
+import { duText } from "./du-text.js?v=1";
+export { duText };
 
 // ---------------------------------------------------------------------
 // Regeln
@@ -77,7 +79,7 @@ const rnd = () => RNG();
 const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 export const fmt = n => new Intl.NumberFormat("de-DE").format(n) + " €";
 const pname = (G, p) => G.players[p].name;
-function log(G, p, text) { G.log.push({ p, text, t: G.turn }); if (G.log.length > 300) G.log.splice(0, G.log.length - 300); }
+function log(G, p, text) { text = duText(text); G.log.push({ p, text, t: G.turn }); if (G.log.length > 300) G.log.splice(0, G.log.length - 300); }
 const fx = (G, e) => { G.fx.push(e); };
 export const fieldName = i => FIELDS[i].name;
 export const active = G => G.players.map((P, i) => i).filter(i => !G.players[i].bankrupt);
@@ -671,6 +673,20 @@ const ACTIONS = {
       fx(G, { k: "decline", from: o.from, to: o.to });
       log(G, o.to, pname(G, o.to) + " lehnt das Angebot von " + pname(G, o.from) + " ab.");
     }
+  },
+  /** Gegenvorschlag auf ein Angebot: das alte gilt als abgelehnt, der Anbieter bekommt einmal den neuen Vorschlag */
+  counter(G, { give, get }) {
+    if (G.phase !== "offer" || !G.offer) return "Es gibt kein Angebot.";
+    const old = G.offer;
+    if (old.counter) return "Auf einen Gegenvorschlag gibt es keinen weiteren.";
+    const o = { from: old.to, to: old.from, give: normSide(give), get: normSide({ ...get, debt: 0 }) };
+    const err = tradeError(G, o);
+    if (err) return err;
+    G.lastTrade[old.from + ">" + old.to] = G.turn;
+    log(G, old.to, pname(G, old.to) + " lehnt das Angebot von " + pname(G, old.from) + " ab und macht einen Gegenvorschlag.");
+    G.offer = { ...o, back: old.back, backWho: old.backWho, counter: true };
+    G.who = o.to;
+    fx(G, { k: "offer", from: o.from, to: o.to, counter: true });
   },
   bankrupt(G) {
     if (G.phase !== "debt") return "Du hast keine Schulden.";

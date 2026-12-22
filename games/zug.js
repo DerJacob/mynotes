@@ -5,7 +5,7 @@
 // Spielstand (verschlüsselt im Drive über ctx.save):
 //   { played, wins, saved (laufendes Spiel), rulesets (eigene Regelwerke), last (Einstellungen) }
 // =====================================================================
-import * as E from "./zug-engine.js?v=6";
+import * as E from "./zug-engine.js?v=7";
 import * as U from "./stats-ui.js?v=1";
 import { snapshot, pushHistory } from "./stats.js?v=1";
 import * as D from "./zug-draw.js?v=4";
@@ -442,6 +442,22 @@ export function mount(root, ctx) {
     const handEl = h("div", { class: "is-hand zg-handbox" });
     const logEl = h("div", { class: "is-log" });
     const side = h("div", { class: "is-side zg-side" }, playersEl, actionsEl, marketEl, handEl, h("details", { class: "is-logwrap zg-logwrap", open: true }, h("summary", null, "Verlauf"), logEl));
+    // Am Handy steht die Leiste (Ziele, Tunnel, Fahrgäste) unter dem Brett statt darauf – sonst verdeckt sie die Karte und muss gescrollt werden
+    const narrowMQ = window.matchMedia ? matchMedia("(max-width: 560px)") : null;
+    const narrow = () => !!(narrowMQ && narrowMQ.matches);
+    function placeSheet() {
+      const out = narrow();
+      sheetEl.classList.toggle("out", out);
+      if (out && sheetEl.parentNode !== side) side.insertBefore(sheetEl, side.firstChild);
+      else if (!out && sheetEl.parentNode !== boardEl) boardEl.insertBefore(sheetEl, toastEl);
+    }
+    placeSheet();
+    if (narrowMQ && narrowMQ.addEventListener) {
+      const onNarrow = () => { placeSheet(); if (G) render(); };
+      narrowMQ.addEventListener("change", onNarrow);
+      cleanups.push(() => narrowMQ.removeEventListener("change", onNarrow));
+    }
+    let tunnelShown = null;   // welcher Tunnel in der Leiste schon aufgedeckt wurde (Animation nur einmal)
     const soundBtn = btn("", () => { cfg.sound = cfg.sound === false; cfgSound(); syncSoundBtn(); persist(); audio.unlock(); audio.play("click"); }, "btn ghost sm", { title: "Ton an/aus" });
     const syncSoundBtn = () => { soundBtn.textContent = cfg.sound === false ? "🔇" : "🔊"; };
     syncSoundBtn();
@@ -731,6 +747,7 @@ export function mount(root, ctx) {
     }
     function showReveal(e) {
       const r = MAPC.routeById[e.route], T = G.tunnel;
+      if (G.phase === "tunnel" && T && T.route === e.route && !G.players[G.cur].bot) return;   // die Leiste zeigt die Karten
       const hitC = T && T.route === e.route ? T.pay.color : null, payN = T && T.route === e.route ? T.pay.n : 0;
       revealEl.textContent = "";
       put(revealEl,
@@ -817,6 +834,7 @@ export function mount(root, ctx) {
     // ---------- Hinweise ----------
     function toast(text, strong) {
       if (!text) return;
+      text = E.duText(text);   // wer „Du“ heißt, wird auch so angesprochen
       toastEl.textContent = text; toastEl.hidden = false; toastEl.classList.toggle("strong", !!strong);
       clearTimeout(toastTimer); toastTimer = setTimeout(() => { toastEl.hidden = true; }, strong ? 3400 : 2600);
     }
@@ -911,10 +929,10 @@ export function mount(root, ctx) {
       else put(banner, h("span", { class: "is-dot", style: { background: A.color } }), h("b", null, A.name), h("span", null, "· " + phaseText()),
         G.lastRound ? h("span", { class: "zg-lr" }, "Letzte Runde") : null);
       renderPlayers();
+      renderSheet();   // vor den Aktionen: die schauen, ob die Leiste offen ist
       renderActions();
       renderMarket();
       renderHand();
-      renderSheet();
       // Verlauf
       logEl.textContent = "";
       for (const l of G.log.slice(-60)) logEl.appendChild(h("div", { class: "is-li" }, l.p != null ? h("span", { class: "is-dot", style: { background: G.players[l.p].color } }) : h("span", { class: "is-dot none" }), l.text));
@@ -932,7 +950,8 @@ export function mount(root, ctx) {
       switch (G.phase) {
         case "setup": return G.needMix ? "sag an, wie viele lange Ziele du ziehst" : "wähle deine Ziele (mindestens " + Math.min(R.startKeep, G.offer.length) + ")";
         case "pax": return (G.paxPick || []).length > 1 ? "wähle deine Fahrgäste" : "wähle einen Fahrgast";
-        case "turn": return sel ? (sel.kind === "route" ? "Bezahlung wählen und bauen" : "Bahnhof bezahlen") : "Karten ziehen, Strecke bauen" + (R.stations ? ", Bahnhof" : "") + " oder Ziele ziehen";
+        // am Handy kurz – die Erklärung steht direkt unter der Karte, und die Zeile soll die Karte nicht verdecken
+        case "turn": return sel ? (sel.kind === "route" ? "Bezahlung wählen und bauen" : "Bahnhof bezahlen") : narrow() ? "du bist dran" : "Karten ziehen, Strecke bauen" + (R.stations ? ", Bahnhof" : "") + " oder Ziele ziehen";
         case "draw": return "zweite Karte ziehen";
         case "tickets": return "neue Ziele – behalte mindestens " + Math.min(R.keepTickets, G.offer.length);
         case "tunnel": return "Tunnel: nachzahlen oder verzichten";
@@ -1019,8 +1038,10 @@ export function mount(root, ctx) {
         return;
       }
       if (needHandover()) { put(actionsEl, h("div", { class: "is-wait" }, "Gerät an " + G.players[viewer()].name + " weitergeben …")); return; }
-      if (!humanTurn()) { actionsEl.appendChild(h("div", { class: "is-wait" }, h("span", { class: "spinner" }), " Warte auf " + G.players[who()].name + " …")); return; }
+      if (!humanTurn()) { actionsEl.appendChild(h("div", { class: "is-wait" }, h("span", { class: "spinner" }), E.duText(" Warte auf " + G.players[who()].name + " …"))); return; }
       const R = E.rulesOf(G, G.cur), P = G.players[G.cur];
+      // Am Handy steht die Leiste (Ziele, Tunnel, Fahrgäste) direkt darüber – dann braucht es keinen zweiten Hinweis
+      if (narrow() && ["setup", "tickets", "pax", "tunnel"].includes(G.phase) && !sheetEl.hidden) return;
       const box = h("div", { class: "is-hand zg-act" });
       if (G.phase === "turn" && sel && sel.kind === "route") {
         const r = MAPC.routeById[sel.id];
@@ -1058,11 +1079,11 @@ export function mount(root, ctx) {
         put(box, h("div", { class: "is-hand-h" }, "Zweite Karte"), hint("Nimm noch eine Karte – offen (keine Lok) oder verdeckt."),
           E.canPass(G) ? btn("Keine Karte mehr – Zug beenden", () => humanAct({ type: "pass" }), "btn ghost") : null);
       } else if (G.phase === "setup" || G.phase === "tickets") {
-        put(box, h("div", { class: "is-hand-h" }, G.phase === "setup" ? "🎫 Deine Startziele" : "🎫 Neue Ziele"), hint(G.needMix ? "Sag unten an, wie viele lange Ziele du ziehst." : "Wähle unten auf der Karte, welche Ziele du behältst."));
+        put(box, h("div", { class: "is-hand-h" }, G.phase === "setup" ? "🎫 Deine Startziele" : "🎫 Neue Ziele"), hint(G.needMix ? "Sag " + (narrow() ? "oben" : "unten") + " an, wie viele lange Ziele du ziehst." : "Wähle " + (narrow() ? "oben" : "unten auf der Karte") + ", welche Ziele du behältst."));
       } else if (G.phase === "pax") {
-        put(box, h("div", { class: "is-hand-h" }, "🧍 Fahrgäste"), hint("Wähle unten auf der Karte, welchen Fahrgast du mitnimmst."));
+        put(box, h("div", { class: "is-hand-h" }, "🧍 Fahrgäste"), hint("Wähle " + (narrow() ? "oben" : "unten auf der Karte") + ", welchen Fahrgast du mitnimmst."));
       } else if (G.phase === "tunnel") {
-        put(box, h("div", { class: "is-hand-h" }, "⛰️ Tunnel"), hint("Entscheide unten auf der Karte: nachzahlen oder verzichten."));
+        put(box, h("div", { class: "is-hand-h" }, "⛰️ Tunnel"), hint("Entscheide " + (narrow() ? "oben" : "unten auf der Karte") + ": nachzahlen oder verzichten."));
       }
       actionsEl.appendChild(box);
     }
@@ -1149,6 +1170,8 @@ export function mount(root, ctx) {
       } else if (G.phase === "tunnel" && G.tunnel) {
         revealEl.hidden = true;
         const T = G.tunnel, r = MAPC.routeById[T.route], P = G.players[G.cur], hd = P.hand, onlyLoco = T.pay.n === 0;
+        const tkey = G.turn + ":" + T.route + ":" + T.reveal.join(","), fresh = tunnelShown !== tkey;
+        tunnelShown = tkey;
         const colorLeft = onlyLoco ? 0 : hd[T.pay.color] - T.pay.n, locoLeft = hd.loco - T.pay.locos;
         const minL = onlyLoco ? T.extra : Math.max(0, T.extra - colorLeft), maxL = Math.min(T.extra, locoLeft);
         const ok = minL <= maxL;
@@ -1157,7 +1180,11 @@ export function mount(root, ctx) {
         const n = T.extra - tunLocos;
         put(sheetEl,
           h("div", { class: "zg-sh" }, h("b", null, "⛰️ Tunnel " + routeName(r)), h("span", null, " – aufgedeckt:")),
-          h("div", { class: "zg-rcards" }, T.reveal.map(c => h("div", { class: "zg-rc" + (c === "loco" || (!onlyLoco && c === T.pay.color) ? " hit" : "") }, cardCv(c, 40, 60)))),
+          h("div", { class: "zg-rcards" }, T.reveal.map((c, k) => {
+            const el = h("div", { class: "zg-rc" + (c === "loco" || (!onlyLoco && c === T.pay.color) ? " hit" : "") + (fresh ? " flip" : "") }, cardCv(c, 40, 60));
+            if (fresh) el.style.animationDelay = (k * 0.28) + "s";
+            return el;
+          })),
           h("div", null, "Du musst " + plural(T.extra, "weitere Karte", "weitere Karten") + " zahlen" + (onlyLoco ? " – nur Loks, weil du mit Loks bezahlst." : " (" + COLOR_NAME[T.pay.color] + " oder Lok).") +
             " Bisher: " + (T.pay.n ? T.pay.n + "× " + COLOR_NAME[T.pay.color] : "") + (T.pay.n && T.pay.locos ? " + " : "") + (T.pay.locos ? T.pay.locos + "× Lok" : "") + "."),
           ok && !onlyLoco && maxL > minL ? h("div", { class: "is-step zg-step" }, h("span", null, "Davon Loks"),

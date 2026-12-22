@@ -5,10 +5,10 @@
 // Spielstand (verschlüsselt im Drive über ctx.save):
 //   { played, wins, saved (laufendes Spiel), maps (eigene Karten), rulesets (eigene Regelwerke), last (letzte Einstellungen) }
 // =====================================================================
-import * as E from "./insel-engine.js?v=6";
+import * as E from "./insel-engine.js?v=7";
 import * as U from "./stats-ui.js?v=1";
 import { snapshot, pushHistory } from "./stats.js?v=1";
-import { drawBoard, boundsOf, fitView, hexAtPoint, nearestVert, nearestEdge, TERRAIN_COLOR, RES_COLOR } from "./insel-draw.js?v=6";
+import { drawBoard, boundsOf, fitView, hexAtPoint, nearestVert, nearestEdge, TERRAIN_COLOR, RES_COLOR } from "./insel-draw.js?v=7";
 import { createAudio } from "./insel-audio.js?v=2";
 import { ruleKit, splitNote, botTag, tidyBot } from "./rules-edit.js?v=1";
 
@@ -47,6 +47,9 @@ function normRec(r) {
 /** Spiel in `root` aufbauen. Liefert { destroy }. */
 export function mount(root, ctx) {
   const { h } = ctx;
+  // Am Handy: keine Tasten-Hinweise, „tippen“ statt „klicken“
+  const TOUCH = !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
+  const kb = s => TOUCH ? "" : " (" + s + ")";
   const rec = normRec(ctx.record);
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   let destroyed = false, cleanups = [], G = null, previewMap = null;
@@ -431,7 +434,7 @@ export function mount(root, ctx) {
       h("div", { class: "is-tools nums" },
         [2, 3, 4, 5, 6, 8, 9, 10, 11, 12].map(n => tbtn(String(n), { kind: "num", n }, n === 6 || n === 8 ? { color: "#c62828", fontWeight: 800 } : null)),
         tbtn("?", { kind: "num", n: null }, null, "Zahl beim Spielstart auslosen")),
-      h("div", { class: "is-ed-h" }, "Hafen", h("small", null, " – auf eine Küstenkante klicken")),
+      h("div", { class: "is-ed-h" }, "Hafen", h("small", null, " – auf eine Küstenkante " + (TOUCH ? "tippen" : "klicken"))),
       h("div", { class: "is-tools" },
         tbtn("3:1", { kind: "port", type: "any" }, { background: "#f3ead4", color: "#3a2d1c" }),
         E.RES.map(r => tbtn(E.RES_ICON[r] + " 2:1", { kind: "port", type: r }, { background: RES_COLOR[r], color: "#fff" }, E.RES_NAME[r] + "-Hafen")),
@@ -478,7 +481,7 @@ export function mount(root, ctx) {
         missing ? h("div", { class: "is-muted is-small" }, missing + " Zahlen werden beim Start ausgelost.") : null,
         red ? h("div", { class: "is-warn" }, "Rote Zahlen (6/8) liegen nebeneinander.") : null,
         n < 7 ? h("div", { class: "is-warn" }, "Mindestens 7 Landfelder nötig.") : null,
-        h("div", { class: "is-muted is-small" }, "Malen: klicken oder ziehen. Rechtsklick = Feld entfernen."));
+        h("div", { class: "is-muted is-small" }, TOUCH ? "Malen: tippen oder ziehen. „Löschen“ entfernt Felder." : "Malen: klicken oder ziehen. Rechtsklick = Feld entfernen."));
     }
 
     let viewCache = null;
@@ -933,6 +936,7 @@ export function mount(root, ctx) {
 
     // ---------- Hinweise ----------
     function toast(text, strong) {
+      text = E.duText(text);   // wer „Du“ heißt, wird auch so angesprochen
       toastEl.textContent = text; toastEl.hidden = false;
       toastEl.classList.toggle("strong", !!strong);
       clearTimeout(toastTimer);
@@ -954,12 +958,26 @@ export function mount(root, ctx) {
       if (!dirty && !tg && !animating) return;
       dirty = false;
       anim.now = t;
-      vw = fitView(boundsOf([...b.hexes, ...b.sea]), w, hh, 6);
+      vw = viewFor(w, hh);
       const g = canvas.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0);
       drawBoard(g, b, vw, w, hh, { G, rules: G.rules, hl: tg, hover, t, ghostColor: G.players[me()].color, anim: animOn() ? anim : null, cache: boardCache, dpr });
     };
     raf = requestAnimationFrame(loop);
     cleanups.push(() => cancelAnimationFrame(raf));
+    /** Ausschnitt: ohne Seefahrt nur die Insel samt Häfen (größer am Handy), sonst mit dem Meer.
+     *  Ist oben Platz frei, rückt die Insel unter die Zeile mit Würfeln und Hinweis. */
+    function viewFor(w, hh) {
+      const R = G.rules, sea = R.ships || R.pirate || b.islands > 1;
+      let bd = boundsOf(sea ? [...b.hexes, ...b.sea] : b.hexes);
+      if (!sea) { const m = 0.9; bd = { x0: bd.x0 - m, y0: bd.y0 - m, x1: bd.x1 + m, y1: bd.y1 + m }; }
+      const v = fitView(bd, w, hh, 6);
+      // feste Höhe statt der gemessenen: sonst springt die Insel, wenn der Hinweis die Länge ändert
+      const small = window.innerWidth <= 560;
+      const top = Math.min(hh * 0.3, small ? 52 + 34 : 10 + 50);
+      const v2 = fitView(bd, w, hh - top, 6);
+      if (small || v2.s >= v.s * 0.9) { v2.oy += top; return v2; }
+      return v;
+    }
 
     // ---------- Tastatur ----------
     const onKey = e => {
@@ -987,7 +1005,9 @@ export function mount(root, ctx) {
       // Banner
       const round = (G.phase === "setup" ? "Gründung" : "Runde " + (G.round + 1)) + (G.endless ? " (freies Spiel)" : "");
       banner.textContent = "";
-      put(banner, h("span", { class: "is-dot", style: { background: cur.color } }), h("b", null, cur.name), h("span", null, "· " + round + " – " + phaseText()));
+      // am Handy einzeilig und ohne Runde: die Zeile soll die Insel nicht verdecken (die Runde steht im Verlauf und in der Statistik)
+      if (window.innerWidth <= 560) put(banner, h("span", { class: "is-dot", style: { background: cur.color } }), h("b", null, cur.name), h("span", null, "· " + phaseText()));
+      else put(banner, h("span", { class: "is-dot", style: { background: cur.color } }), h("b", null, cur.name), h("span", null, "· " + round + " – " + phaseText()));
       // Würfel
       diceEl.textContent = "";
       if (G.dice) put(diceEl, die(G.dice[0]), die(G.dice[1]), h("span", { class: "is-dsum" + (G.dice[0] + G.dice[1] === 7 ? " seven" : "") }, String(G.dice[0] + G.dice[1])));
@@ -1053,26 +1073,26 @@ export function mount(root, ctx) {
           const second = G.setup.step >= G.players.length;
           return G.setup.need === "settlement" ? (hum ? "setze deine " + (second ? "zweite" : "erste") + " Siedlung" : "setzt eine Siedlung") : (hum ? "und eine Straße direkt daran" : "baut eine Straße");
         }
-        case "roll": return hum ? "würfeln (Taste R)" : "würfelt …";
+        case "roll": return hum ? "würfeln" + kb("Taste R") : "würfelt …";
         case "discard": return "7! Wer mehr als " + R.discardLimit + " Karten hat, gibt die Hälfte ab";
         case "gold": return "Goldfluss: Rohstoffe wählen";
         case "robber":
           if (!hum) return "versetzt " + (R.pirate ? "Räuber oder Pirat" : "den Räuber");
-          return R.pirate ? (R.robber ? "versetze den Räuber (Landfeld) oder den Piraten (Meerfeld)" : "versetze den Piraten – klicke auf ein Meerfeld") : "versetze den Räuber – klicke auf ein Feld";
+          return R.pirate ? (R.robber ? "versetze den Räuber (Landfeld) oder den Piraten (Meerfeld)" : "versetze den Piraten – " + (TOUCH ? "tippe" : "klicke") + " auf ein Meerfeld") : "versetze den Räuber – " + (TOUCH ? "tippe" : "klicke") + " auf ein Feld";
         case "steal": return hum ? "wähle, wen du beraubst" : "raubt …";
         case "roadBuilding": return hum ? "Straßenbau: noch " + G.freeRoads + " kostenlos" + (R.ships ? " – Straße oder Schiff" : "") : "baut Straßen";
-        case "offer": return G.offer ? "bietet " + (!G.players[G.offer.to].bot && G.players.filter(x => !x.bot).length === 1 ? "dir" : G.players[G.offer.to].name) + " einen Tausch an" : "";
+        case "offer": return !G.offer ? "" : G.offer.counter ? "prüft den Gegenvorschlag …" : "bietet " + (!G.players[G.offer.to].bot && G.players.filter(x => !x.bot).length === 1 ? "dir" : G.players[G.offer.to].name) + " einen Tausch an";
         case "special":
           if (!hum) return "Sonder-Bauphase: baut …";
-          if (mode) return "Sonder-Bauphase – Platz wählen (Esc = abbrechen)";
-          return "Sonder-Bauphase: du darfst bauen, aber nicht handeln (Taste E = fertig)";
+          if (mode) return "Sonder-Bauphase – Platz wählen" + kb("Esc = abbrechen");
+          return "Sonder-Bauphase: du darfst bauen, aber nicht handeln" + kb("Taste E = fertig");
         case "main":
           if (!hum) return "ist am Zug …";
-          if (mode === "move") return "welches Schiff soll fahren? (Esc = abbrechen)";
-          if (mode === "move2") return "wohin soll das Schiff fahren? (Esc = abbrechen)";
-          if (mode === "capture") return "welche Straße willst du kapern? (Esc = abbrechen)";
-          if (mode) return "Platz für " + ({ road: "die Straße", ship: "das Schiff", settlement: "die Siedlung", city: "die Stadt" }[mode]) + " wählen (Esc = abbrechen)";
-          return "bauen, handeln oder Zug beenden (Taste E)";
+          if (mode === "move") return "welches Schiff soll fahren?" + kb("Esc = abbrechen");
+          if (mode === "move2") return "wohin soll das Schiff fahren?" + kb("Esc = abbrechen");
+          if (mode === "capture") return "welche Straße willst du kapern?" + kb("Esc = abbrechen");
+          if (mode) return "Platz für " + ({ road: "die Straße", ship: "das Schiff", settlement: "die Siedlung", city: "die Stadt" }[mode]) + " wählen" + kb("Esc = abbrechen");
+          return "bauen, handeln oder Zug beenden" + kb("Taste E");
         case "over": return G.players[G.winner].name + " hat gewonnen!";
       }
       return "";
@@ -1087,8 +1107,9 @@ export function mount(root, ctx) {
       }, "btn ghost sm") : null;
       if (endBtn) actionsEl.appendChild(h("div", { class: "is-row is-end" }, endBtn));
       if (!isHumanTurn()) {
-        const who = E.actors(G).map(i => G.players[i].name).join(", ");
-        actionsEl.appendChild(h("div", { class: "is-wait" }, h("span", { class: "spinner" }), " Warte auf " + who + " …"));
+        const acts = E.actors(G), hum = acts.filter(i => !G.players[i].bot);
+        if (hum.length) actionsEl.appendChild(h("div", { class: "is-wait" }, "👉 " + E.duText(hum.map(i => G.players[i].name).join(", ") + (hum.length > 1 ? " sind" : " ist") + " gefragt – siehe Fenster.")));
+        else actionsEl.appendChild(h("div", { class: "is-wait" }, h("span", { class: "spinner" }), " Warte auf " + acts.map(i => G.players[i].name).join(", ") + " …"));
         return;
       }
       const p = G.players[me()];
@@ -1097,7 +1118,7 @@ export function mount(root, ctx) {
       if (G.phase === "robber") {
         const what = robberPick && robberPick.kind === "sea" ? "Pirat" : "Räuber";
         put(actionsEl,
-          h("div", { class: "is-muted is-small" }, robberPick ? "Gut so? Bestätigen oder ein anderes Feld anklicken." : "Klicke auf ein Feld" + (R.pirate ? " (Land = Räuber, Meer = Pirat)." : ".")),
+          h("div", { class: "is-muted is-small" }, robberPick ? "Gut so? Bestätigen oder ein anderes Feld " + (TOUCH ? "antippen." : "anklicken.") : (TOUCH ? "Tippe" : "Klicke") + " auf ein Feld" + (R.pirate ? " (Land = Räuber, Meer = Pirat)." : ".")),
           h("div", { class: "is-row is-wrap" },
             btn("✓ " + what + " hierhin", () => { const a = robberAction(); if (a) doAct(a); }, "btn", { disabled: !robberPick }),
             undo.length ? btn("Abbrechen", doUndo, "btn ghost", { title: "Ritter zurück auf die Hand" }) : null));
@@ -1132,7 +1153,7 @@ export function mount(root, ctx) {
       const movable = !special && R.ships ? E.movableShips(G, me()) : [];
       const capture = !special && R.roadCapture ? E.captureSpots(G, me()) : [];
       if (mode) put(actionsEl, h("div", { class: "is-row is-wrap" },
-        h("span", { class: "is-muted is-small" }, "Platz auf dem Brett anklicken …"),
+        h("span", { class: "is-muted is-small" }, "Platz auf dem Brett " + (TOUCH ? "antippen" : "anklicken") + " …"),
         btn("✕ Abbrechen", () => { mode = null; moveFrom = null; render(); }, "btn ghost sm")));
       put(actionsEl, h("div", { class: "is-builds" },
         bb("road", "Straße", E.roadSpots(G, me()).length, left.road),
@@ -1218,16 +1239,44 @@ export function mount(root, ctx) {
     function offerModal(box) {
       const o = G.offer, from = G.players[o.from], to = G.players[o.to];
       const can = E.RES.every(r => (o.get[r] || 0) <= to.res[r]);
-      mHead(box, from.name + " bietet " + (G.players.filter(x => !x.bot).length > 1 ? to.name : "dir") + " einen Tausch an");
+      box.textContent = "";
+      mHead(box, from.name + (o.counter ? " antwortet mit einem Gegenvorschlag" : " bietet " + (G.players.filter(x => !x.bot).length > 1 ? to.name : "dir") + " einen Tausch an"));
       put(box,
         h("div", { class: "is-offerbox" },
           h("div", null, h("div", { class: "is-sub" }, "Du bekommst"), h("div", { class: "is-cost big" }, E.RES.filter(r => o.give[r]).map(r => resChip(r, o.give[r])))),
           h("div", { class: "is-arrow" }, "⇄"),
           h("div", null, h("div", { class: "is-sub" }, "Du gibst"), h("div", { class: "is-cost big" }, E.RES.filter(r => o.get[r]).map(r => resChip(r, o.get[r]))))),
         !can ? h("div", { class: "is-warn" }, "Dafür fehlen dir Karten.") : null,
-        h("div", { class: "is-row is-end" },
+        h("div", { class: "is-row is-end is-wrap" },
           btn("Ablehnen", () => { if (doAct({ type: "respond", accept: false })) { modalKey = null; syncModal(); } }),
+          // Gegenvorschlag: nur auf ein Angebot eines Bots (Menschen am selben Gerät können direkt verhandeln)
+          !o.counter && from.bot ? btn("Gegenvorschlag …", () => counterBox(box), "btn ghost") : null,
           btn("Annehmen", () => { if (doAct({ type: "respond", accept: true })) { modalKey = null; syncModal(); } }, "btn", { disabled: !can })));
+    }
+    /** Gegenvorschlag bearbeiten: mit dem Angebot beginnen (andersherum gesehen) */
+    function counterBox(box) {
+      const o = G.offer, bi = o.from, B = G.players[bi], P = G.players[o.to];
+      const give = { ...E.RES.reduce((a, r) => (a[r] = o.get[r] || 0, a), {}) }, want = { ...E.RES.reduce((a, r) => (a[r] = o.give[r] || 0, a), {}) };
+      const verdict = h("div", { class: "is-small" });
+      const send = btn("Gegenvorschlag senden", () => {
+        if (doAct({ type: "counter", give: { ...give }, get: { ...want } })) { modalKey = null; syncModal(); }
+      }, "btn");
+      const upd = () => {
+        const g = E.RES.some(r => give[r]), w = E.RES.some(r => want[r]);
+        const has = E.RES.every(r => want[r] <= B.res[r]);
+        send.disabled = !g || !w;
+        verdict.textContent = !g || !w ? "Wähle auf beiden Seiten etwas aus." : !has ? B.name + " hat das nicht." : E.botAccepts(G, bi, { give, get: want, from: o.to }) ? "😊 " + B.name + " wäre einverstanden." : "🤔 " + B.name + " würde wohl ablehnen.";
+        verdict.className = "is-small " + (!g || !w ? "is-muted" : has && E.botAccepts(G, bi, { give, get: want, from: o.to }) ? "mo-yes" : "mo-no");
+      };
+      box.textContent = "";
+      mHead(box, "Gegenvorschlag an " + B.name, B.name + " antwortet einmal darauf.");
+      put(box,
+        h("div", { class: "is-tcols is-tcols-res" },
+          h("div", null, h("div", { class: "is-sub" }, "Du gibst"), resPicker(give, r => P.res[r], upd)),
+          h("div", null, h("div", { class: "is-sub" }, "Du möchtest"), resPicker(want, () => 9, upd))),
+        verdict,
+        h("div", { class: "is-row is-end is-wrap" }, btn("Zurück", () => offerModal(box)), send));
+      upd();
     }
     function handoverModal(box) {
       const v = viewer(), p = G.players[v];
@@ -1312,7 +1361,7 @@ export function mount(root, ctx) {
           });
         };
         put(box, h("div", { class: "is-tsec" }, h("h4", null, "Mit Mitspielern"),
-          h("div", { class: "is-tcols" },
+          h("div", { class: "is-tcols is-tcols-res" },
             h("div", null, h("div", { class: "is-sub" }, "Du gibst"), resPicker(offerGive, r => p.res[r])),
             h("div", null, h("div", { class: "is-sub" }, "Du möchtest"), resPicker(offerGet, () => 9))),
           h("div", { class: "is-row is-end" }, btn("Anbieten", offer, "btn")), resultEl));
@@ -1362,7 +1411,7 @@ export function mount(root, ctx) {
           btn("Weiterspielen", () => { doAct({ type: "continue" }); }, "btn")));
     }
 
-    if (window.__isDebug) window.__is = { get G() { return G; }, get vw() { return vw; }, b, E };   // nur für Tests
+    if (window.__isDebug) window.__is = { get G() { return G; }, get vw() { return vw; }, b, E, act: a => doAct(a), rerender: () => render() };   // nur für Tests
     render();
     scheduleBots();
   }
